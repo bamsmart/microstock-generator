@@ -1,0 +1,429 @@
+import csv
+import json
+import shutil
+import sys
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+import pytest
+from PIL import Image
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.pipeline.analytics import generate_portfolio_report
+from src.pipeline.compliance import lint_video_prompt
+from src.pipeline.config import PipelineConfig, load_config
+from src.pipeline.coordinator import PipelineCoordinator
+from src.pipeline.llm_router import FreeTierLLMRouter
+from src.pipeline.local_metadata import LocalMetadataEngine
+from src.pipeline.qa_auditor import VisionQAAuditor
+from src.pipeline.qa_preview import generate_video_qa_contact_sheet
+from src.pipeline.researcher import HighDemandResearcher
+from src.pipeline.uploader import AdobeSFTPUploader
+from src.pipeline.video_processor import (
+    VideoProcessor,
+    is_standard_fps,
+    nearest_standard_fps,
+)
+from src.pipeline.video_prompt_library import (
+    VIDEO_CATEGORIES,
+    generate_offline_video_candidates,
+)
+
+
+def _make_test_mp4(
+    path: Path,
+    width: int = 1920,
+    height: int = 1080,
+    fps: float = 24.0,
+    duration_sec: float = 6.0,
+    seed_offset: int = 0,
+) -> Path:
+    """Create a real playable synthetic .mp4 file using OpenCV VideoWriter."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n_frames = max(1, int(round(fps * duration_sec)))
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    writer = cv2.VideoWriter(str(path), fourcc, float(fps), (width, height))
+    assert writer.isOpened(), f"VideoWriter failed to open for {path}"
+
+    # Pre-allocate textured base frame so encoding is fast and sharp for IQA/pHash
+    base = np.zeros((height, width, 3), dtype=np.uint8)
+    base[:, :, 0] = (40 + seed_offset * 37) % 200
+    base[:, :, 1] = (80 + seed_offset * 53) % 200
+    base[:, :, 2] = (120 + seed_offset * 71) % 200
+    # Crisp geometric rectangles + grid lines so blur_effect & pHash are meaningful
+    cv2.rectangle(base, (width // 6, height // 6), (width // 2, height // 2), (235, 200, 110), 6)
+    cv2.line(base, (0, height // 2), (width, height // 2), (240, 240, 240), 3)
+
+    try:
+        for i in range(n_frames):
+            frame = base.copy()
+            cx = int((width * 0.25) + (i / max(1, n_frames)) * (width * 0.5))
+            cy = int(height * 0.5 + (seed_offset * 25))
+            cv2.circle(frame, (cx, min(height - 50, cy)), max(20, min(width, height) // 16), (255, 255, 255), -1)
+            writer.write(frame)
+    finally:
+        writer.release()
+
+    assert path.exists() and path.stat().st_size > 0
+    return path
+
+
+def test_video_skill_file_valid_frontmatter_and_sections():
+    skill_path = PROJECT_ROOT / ".agent" / "skills" / "microstock-video-flow" / "SKILL.md"
+    assert skill_path.exists()
+    content = skill_path.read_text(encoding="utf-8")
+    assert content.startswith("---\n")
+    assert "name: microstock-video-flow" in content
+    assert "5th-Second" in content or "5.0s" in content
+    assert "Created using generative AI tools" in content
+    assert "#000000" in content
+    assert "-an" in content
+
+
+def test_video_config_loads_video_section():
+    cfg = load_config(PROJECT_ROOT / "config.yaml")
+    assert cfg.video_min_duration_sec == 5.0
+    assert cfg.video_max_duration_sec == 60.0
+    assert cfg.video_allowed_fps == [24.0, 25.0, 30.0, 50.0, 60.0]
+    assert "1920x1080" in cfg.video_allowed_resolutions
+    assert "2048x1080" in cfg.video_allowed_resolutions
+    assert "3840x2160" in cfg.video_allowed_resolutions
+    assert "4096x2160" in cfg.video_allowed_resolutions
+    assert "1080x1920" in cfg.video_allowed_resolutions
+    assert "2160x3840" in cfg.video_allowed_resolutions
+    assert cfg.video_strip_audio is True
+    assert cfg.video_codec == "libx264"
+    assert cfg.video_pixel_format == "yuv420p"
+    assert cfg.video_crf == 18
+
+
+def test_video_prompt_library_and_linter():
+    for cat in VIDEO_CATEGORIES:
+        cands = generate_offline_video_candidates(video_category=cat, target_months=[2, 3], rotation_seed=10)
+        assert len(cands) >= 1
+        assert all(c["video_category"] == cat for c in cands)
+        if cat == "vertical_broll":
+            assert all(c["aspect_ratio"] == "9:16" for c in cands)
+
+    # Linter strips brands, artist references, AI buzzwords & adds VFX black background
+    raw = "8k photorealistic Nike sparks in the style of Banksy"
+    cleaned, warns = lint_video_prompt(raw, video_category="vfx_overlay")
+    low = cleaned.lower()
+    assert "nike" not in low
+    assert "banksy" not in low
+    assert "8k" not in low
+    assert "photorealistic" not in low
+    assert "#000000" in low
+    assert "no text" in low
+    assert "no watermarks" in low
+    assert len(warns) >= 3
+
+
+def test_run_video_research_offline_and_anti_repeat(tmp_path):
+    router = FreeTierLLMRouter()
+    router.gemini_key = ""
+    router.groq_key = ""
+    router.mistral_key = ""
+    router.openrouter_key = ""
+    researcher = HighDemandResearcher(llm_router=router)
+
+    res1 = researcher.run_video_research(
+        output_dir=tmp_path,
+        count=6,
+        video_category="all",
+        today=date(2026, 11, 30),
+        log_callback=lambda *_: None,
+    )
+    assert res1["count"] == 6
+    assert res1["txt_path"].exists()
+    assert res1["json_path"].exists()
+    assert res1["txt_path"].name.startswith("prompts_video_")
+
+    payload = json.loads(res1["json_path"].read_text(encoding="utf-8"))
+    assert payload["mode"] == "video"
+    assert len(payload["prompts"]) == 6
+    for p in payload["prompts"]:
+        assert p["suggested_filename"].endswith(".mp4")
+        assert len(p["suggested_filename"]) <= 30
+
+    # Second run on same day must avoid repeating subjects from first run
+    res2 = researcher.run_video_research(
+        output_dir=tmp_path,
+        count=6,
+        video_category="all",
+        today=date(2026, 11, 30),
+        log_callback=lambda *_: None,
+    )
+    subj1 = {p["subject"] for p in res1["prompts"]}
+    subj2 = {p["subject"] for p in res2["prompts"]}
+    assert subj1.isdisjoint(subj2)
+
+
+def test_fps_helpers_and_raw_validation_rules():
+    assert is_standard_fps(23.976) is True
+    assert is_standard_fps(24.0) is True
+    assert is_standard_fps(25.0) is True
+    assert is_standard_fps(29.97) is True
+    assert is_standard_fps(30.0) is True
+    assert is_standard_fps(50.0, [24.0, 25.0, 30.0, 50.0, 60.0]) is True
+    assert is_standard_fps(59.94) is True
+    assert is_standard_fps(60.0) is True
+    assert is_standard_fps(48.0) is False
+    assert nearest_standard_fps(48.0, [24.0, 25.0, 30.0, 50.0, 60.0]) == 30
+    assert nearest_standard_fps(23.98) == 24
+
+    cfg = PipelineConfig()
+    vp = VideoProcessor(cfg)
+
+    # Reject < 5s
+    r_short = vp.validate_raw_video({"readable": True, "duration_sec": 4.2, "width": 1920, "height": 1080, "fps": 30.0, "has_audio": False})
+    assert r_short["passed"] is False
+    assert any("below Adobe Stock minimum" in e for e in r_short["errors"])
+
+    # Reject > 60s
+    r_long = vp.validate_raw_video({"readable": True, "duration_sec": 65.0, "width": 1920, "height": 1080, "fps": 30.0, "has_audio": False})
+    assert r_long["passed"] is False
+    assert any("exceeds Adobe Stock maximum" in e for e in r_long["errors"])
+
+    # Reject 720p
+    r_720 = vp.validate_raw_video({"readable": True, "duration_sec": 8.0, "width": 1280, "height": 720, "fps": 30.0, "has_audio": False})
+    assert r_720["passed"] is False
+    assert any("1080p" in e for e in r_720["errors"])
+
+    # Accept 4K horizontal & 9:16 vertical, and flag 48 fps for auto-conform
+    r_4k_48 = vp.validate_raw_video({"readable": True, "duration_sec": 8.0, "width": 3840, "height": 2160, "fps": 48.0, "has_audio": True})
+    assert r_4k_48["passed"] is True
+    assert r_4k_48["needs_fps_conform"] is True
+    assert r_4k_48["target_fps"] == 30
+
+    r_vert = vp.validate_raw_video({"readable": True, "duration_sec": 8.0, "width": 1080, "height": 1920, "fps": 24.0, "has_audio": False})
+    assert r_vert["passed"] is True
+
+    # Verify FFmpeg command enforces -an, libx264, yuv420p, Rec. 709 bt709, crf 18, +faststart
+    vp.ffmpeg_bin = Path("/usr/bin/ffmpeg")
+    cmd = vp.build_clean_command(Path("in.mp4"), Path("out.mp4"), target_fps=30)
+    assert "-an" in cmd
+    assert "libx264" in cmd
+    assert "yuv420p" in cmd
+    assert "-colorspace" in cmd and "bt709" in cmd
+    assert "-color_primaries" in cmd
+    assert "-color_trc" in cmd
+    assert "-crf" in cmd and "18" in cmd
+    assert "+faststart" in cmd
+    assert "-r" in cmd and "30" in cmd
+
+
+def test_real_ffmpeg_clean_and_probe_roundtrip(tmp_path):
+    cfg = load_config(PROJECT_ROOT / "config.yaml")
+    vp = VideoProcessor(cfg)
+    if not vp.verify_ffmpeg():
+        pytest.skip("FFmpeg binary not installed on host")
+
+    src = _make_test_mp4(tmp_path / "raw_src.mp4", width=1920, height=1080, fps=24.0, duration_sec=6.0)
+    dst = tmp_path / "cleaned_out.mp4"
+    ok, msg = vp.clean_video_for_adobe(src, dst)
+    assert ok is True, msg
+    out_probe = vp.probe_video(dst)
+    assert out_probe["readable"] is True
+    assert out_probe["probe_backend"] in ("ffprobe", "ffmpeg")
+    assert out_probe["video_codec"] == "h264"
+    assert out_probe["pix_fmt"] == "yuv420p"
+    assert out_probe["has_audio"] is False
+    assert vp.validate_output_video(dst, out_probe)["is_valid"] is True
+
+
+def test_real_mp4_probe_keyframes_filmstrip_and_qa_sheet(tmp_path):
+    mp4_path = _make_test_mp4(tmp_path / "raw_clip.mp4", width=1920, height=1080, fps=24.0, duration_sec=6.0)
+
+    cfg = PipelineConfig()
+    vp = VideoProcessor(cfg)
+    probe = vp.probe_video(mp4_path)
+    assert probe["readable"] is True
+    assert probe["width"] == 1920
+    assert probe["height"] == 1080
+    assert probe["orientation"] == "horizontal"
+    assert probe["duration_sec"] >= 5.5
+
+    kf = vp.extract_key_frames(mp4_path, out_dir=tmp_path / "kf", duration_sec=probe["duration_sec"], check_sec=5.0)
+    assert kf["ok"] is True
+    assert kf["start_path"].exists()
+    assert kf["thumb_5s_path"].exists()
+    assert kf["end_path"].exists()
+    assert kf["filmstrip_path"].exists()
+    assert kf["timestamps"]["thumb_5s"] == 5.0
+    assert kf["thumb_phash"]
+    assert kf["thumb_iqa"]["blur_effect"] is not None
+
+    with Image.open(kf["filmstrip_path"]) as strip_im:
+        assert strip_im.width > strip_im.height
+
+    sheet_path = generate_video_qa_contact_sheet(
+        [{
+            "filename": "navy_silk_loop_01.mp4",
+            "start_path": kf["start_path"],
+            "thumb_5s_path": kf["thumb_5s_path"],
+            "end_path": kf["end_path"],
+            "stats": {**probe, "has_audio": False, "blur_effect": kf["thumb_iqa"]["blur_effect"]},
+            "warnings": [],
+        }],
+        output_path=tmp_path / "qa_video_sheet.jpg",
+    )
+    assert sheet_path is not None and sheet_path.exists()
+
+
+def test_local_metadata_and_vision_auditor_video_offline(tmp_path):
+    title = LocalMetadataEngine.generate_title("navy silk motion background", asset_type="video")
+    kws = LocalMetadataEngine.generate_keywords("golden sparks vfx overlay", asset_type="video", max_count=40)
+    assert len(title) <= 70
+    assert "," not in title
+    assert len(kws) >= 25
+    assert "4k" not in kws and "hd" not in kws
+
+    cfg = PipelineConfig()
+    router = FreeTierLLMRouter()
+    router.gemini_key = ""
+    router.groq_key = ""
+    router.mistral_key = ""
+    router.openrouter_key = ""
+    auditor = VisionQAAuditor(cfg, llm_router=router)
+    strip = tmp_path / "strip.jpg"
+    Image.new("RGB", (600, 200), (40, 60, 80)).save(strip)
+
+    res = auditor.audit_and_generate_video_metadata(
+        filmstrip_path=strip,
+        video_path=tmp_path / "golden_sparks_overlay.mp4",
+        video_stats={"orientation": "horizontal", "resolution": "1920x1080", "duration_sec": 8.0},
+    )
+    assert res["passed"] is True
+    assert res["suggested_filename"].endswith(".mp4")
+    assert len(res["suggested_filename"]) <= 30
+
+
+def test_coordinator_video_end_to_end_and_mixed_batch_csv(tmp_path):
+    base_dir = tmp_path / "workspace"
+    prompts_dir = base_dir / "prompts"
+    prompts_dir.mkdir(parents=True, exist_ok=True)
+    batch = base_dir / "corporate_silk_bg"
+    raw_dir = batch / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save a Step-1 video prompt pack to verify prompt-pack auto-naming preserves .mp4
+    (prompts_dir / "prompts_video_2026-11-30_120000.json").write_text(
+        json.dumps({
+            "mode": "video",
+            "prompts": [{
+                "asset_type": "video",
+                "video_category": "motion_bg",
+                "subject": "navy blue silk waves corporate",
+                "theme": "Corporate Navy Silk Motion Background",
+                "folder_slug": "corporate_silk_bg",
+                "suggested_filename": "navy_silk_wave_01.mp4",
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    # 1 valid 6s 1080p clip + 1 invalid 2.5s clip + 1 valid >= 4 MP scene image (mixed batch!)
+    good_mp4 = _make_test_mp4(raw_dir / "Flow_Veo_Download_01.mp4", width=1920, height=1080, fps=24.0, duration_sec=6.0, seed_offset=1)
+    short_mp4 = _make_test_mp4(raw_dir / "too_short_clip.mp4", width=1920, height=1080, fps=24.0, duration_sec=2.5, seed_offset=2)
+    scene_img = raw_dir / "silk_backdrop_still.jpg"
+    Image.new("RGB", (2400, 1800), (35, 65, 95)).save(scene_img, format="JPEG", quality=95)
+
+    cfg = load_config(PROJECT_ROOT / "config.yaml")
+    cfg.base_dir = base_dir
+    cfg.prompts_dir = prompts_dir
+    cfg.skip_upscale = True
+    cfg.remove_bg = False
+    cfg.enable_ai_qa = False
+    cfg.enable_vision_metadata = False
+    cfg.semantic_audit_enabled = False
+
+    coordinator = PipelineCoordinator(cfg)
+
+    def _fake_clean(src_path: Path, dst_path: Path, probe=None, target_fps=None, log_callback=None):
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_path, dst_path)
+        return True, "ok"
+
+    if coordinator.video_processor.verify_ffmpeg():
+        res = coordinator.process_batch_folder(batch, asset_type="scene")
+    else:
+        with patch.object(coordinator.video_processor, "clean_video_for_adobe", side_effect=_fake_clean):
+            res = coordinator.process_batch_folder(batch, asset_type="scene")
+
+    assert res["video_passed"] == 1
+    assert res["image_passed"] == 1
+    assert res["passed"] == 2
+    assert (batch / "rejected_qa" / "too_short_clip.mp4").exists()
+
+    result_dir = batch / "result"
+    assert (result_dir / "navy_silk_wave_01.mp4").exists()
+    assert (batch / "qa_contact_sheet.jpg").exists()
+    assert (batch / "qa_video_contact_sheet.jpg").exists()
+
+    # Verify mixed CSV keeps BOTH the scene JPEG and the video MP4
+    csv_path = result_dir / "adobe_stock_metadata.csv"
+    assert csv_path.exists()
+    with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    filenames = {r["Filename"] for r in rows}
+    assert "navy_silk_wave_01.mp4" in filenames
+    assert "silk_backdrop_still.jpg" in filenames
+
+    # Incremental second run should skip already processed video & image
+    if coordinator.video_processor.verify_ffmpeg():
+        res2 = coordinator.process_batch_folder(batch, asset_type="scene")
+    else:
+        with patch.object(coordinator.video_processor, "clean_video_for_adobe", side_effect=_fake_clean):
+            res2 = coordinator.process_batch_folder(batch, asset_type="scene")
+    assert res2["passed"] == 0
+    assert res2["skipped"] == 2
+
+    # Uploader discovers pending .mp4 as well as .jpg
+    uploader = AdobeSFTPUploader(cfg)
+    pending = uploader.discover_pending_files(base_dir)
+    pending_names = {p.name for p, _ in pending}
+    assert "navy_silk_wave_01.mp4" in pending_names
+
+    # Analytics report counts video_mp4 accurately
+    report = generate_portfolio_report(base_dir, log_callback=lambda *_: None)
+    assert report["video_mp4"] == 1
+    assert report["scene_jpeg"] == 1
+    assert report["total_ready"] == 2
+
+
+def test_one_click_launchers_and_research_all_unified(tmp_path):
+    import subprocess
+    from main import run_research_all_step
+
+    assert not (PROJECT_ROOT / "Step1b_Research_Video_Prompts.command").exists()
+    step1 = PROJECT_ROOT / "Step1_Research_Prompts.command"
+    step2 = PROJECT_ROOT / "Step2_Process_And_Metadata.command"
+    assert "--research-all" in step1.read_text(encoding="utf-8")
+
+    for launcher in (step1, step2):
+        chk = subprocess.run(["bash", "-n", str(launcher)], capture_output=True, text=True)
+        assert chk.returncode == 0, f"Syntax error in {launcher.name}: {chk.stderr}"
+
+    cfg = load_config(PROJECT_ROOT / "config.yaml")
+    cfg.base_dir = tmp_path / "workspace"
+    cfg.prompts_dir = tmp_path / "prompts"
+    cfg.logs_dir = tmp_path / "logs"
+
+    with patch("main.FreeTierLLMRouter.available_text_providers", return_value=[]):
+        res = run_research_all_step(cfg, image_count=4, video_count=4)
+
+    assert res["image"]["count"] == 4
+    assert res["video"]["count"] == 4
+    assert res["image"]["txt_path"].exists()
+    assert res["image"]["json_path"].exists()
+    assert res["video"]["txt_path"].exists()
+    assert res["video"]["json_path"].exists()
+    assert res["video"]["txt_path"].name.startswith("prompts_video_")
+    assert not res["image"]["txt_path"].name.startswith("prompts_video_")
+

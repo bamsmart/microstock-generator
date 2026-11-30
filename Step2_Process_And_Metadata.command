@@ -1,25 +1,39 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Step 2: Process Raw Assets, Vision QC, Upscale, Anti-Halo & Adobe CSV/XMP
-# Run after manually generating images and placing them in <batch>/raw/:
-# - Corrupt preflight + within-batch & cross-batch Portfolio pHash dedup
-# - Free-Tier Vision QC & 3-tier Adobe Stock SEO Metadata
-# - Smart Adaptive Upscayl 4x (>= 12 MP auto-skipped, <= 20 MP supersampling)
-# - PyMatting Anti-Halo Cutouts / sRGB 4:4:4 JPEG + Pure-Python XMP/EXIF + CSV
-# - Scientific IQA + Dark-Canvas qa_contact_sheet.jpg + .txt run log
+# Step 2 (1-Click): Process Raw Images + Google Flow Videos & Metadata
+# Run after dropping raw images (.png/.jpg) and/or Flow videos (.mp4/.mov) into <batch>/raw/:
+# - Images: Dedup -> Vision QC & SEO -> Smart Upscayl 4x -> Anti-Halo PNG/sRGB JPEG -> XMP/CSV
+# - Videos: 5-60s & 1080p/4K check -> 5s Thumbnail Vision QC -> FFmpeg -an H.264 yuv420p -> CSV
+# - Generates Dark-Canvas QA Contact Sheet(s) & .txt run log
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR" || exit 1
 
+MARKER=$(mktemp)
+trap 'rm -f "$MARKER"' EXIT
+
 "$SCRIPT_DIR/run.sh" "$@"
 
-# Automatically open the newest Dark-Canvas QA Contact Sheet for 10s visual check
-LATEST_SHEET=$(ls -t "$HOME/Desktop/microstock_generator/"*/qa_contact_sheet.jpg "$HOME/Desktop/microstock_generator/qa_contact_sheet.jpg" "$SCRIPT_DIR/input/"*/qa_contact_sheet.jpg "$SCRIPT_DIR/input/qa_contact_sheet.jpg" 2>/dev/null | head -n 1 || true)
-if [ -n "$LATEST_SHEET" ] && command -v open &>/dev/null; then
-    echo ""
-    echo "🖼️  Opening Dark-Canvas QA Contact Sheet: $LATEST_SHEET"
-    open "$LATEST_SHEET"
+# Automatically open QA Contact Sheet(s) generated/updated during this run
+OPENED_ANY=0
+if command -v open &>/dev/null; then
+    while IFS= read -r sheet; do
+        if [ -n "$sheet" ]; then
+            echo "🖼️  Opening QA Contact Sheet: $sheet"
+            open "$sheet"
+            OPENED_ANY=1
+        fi
+    done < <(find "$HOME/Desktop/microstock_generator" "$SCRIPT_DIR/input" -maxdepth 2 -type f \( -name "qa_contact_sheet.jpg" -o -name "qa_video_contact_sheet.jpg" \) -newer "$MARKER" 2>/dev/null || true)
+
+    if [ "$OPENED_ANY" -eq 0 ]; then
+        LATEST_SHEET=$(ls -t "$HOME/Desktop/microstock_generator/"*/qa_contact_sheet.jpg "$HOME/Desktop/microstock_generator/qa_contact_sheet.jpg" "$SCRIPT_DIR/input/"*/qa_contact_sheet.jpg "$SCRIPT_DIR/input/qa_contact_sheet.jpg" 2>/dev/null | head -n 1 || true)
+        if [ -n "$LATEST_SHEET" ]; then
+            echo ""
+            echo "🖼️  Opening newest QA Contact Sheet: $LATEST_SHEET"
+            open "$LATEST_SHEET"
+        fi
+    fi
 fi
 
 echo ""

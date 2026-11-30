@@ -107,9 +107,10 @@ class ManifestManager:
         title: Optional[str] = None,
         keywords: Optional[list] = None,
         category_id: Optional[int] = None,
-        raw_hash: Optional[str] = None
+        raw_hash: Optional[str] = None,
+        extra: Optional[Dict[str, Any]] = None,
     ):
-        self.data.setdefault("records", {})[file_hash] = {
+        rec: Dict[str, Any] = {
             "original_name": original_name,
             "raw_hash": raw_hash or "",
             "output_name": output_name,
@@ -123,5 +124,10 @@ class ManifestManager:
             "category_id": category_id or 8,
             "timestamp": datetime.now().isoformat()
         }
+        if extra:
+            for k, v in extra.items():
+                if v is not None:
+                    rec[k] = v
+        self.data.setdefault("records", {})[file_hash] = rec
         self.save()
 

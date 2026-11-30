@@ -247,3 +247,182 @@ class VisionQAAuditor:
             "reasons": res["reasons"],
             "detected_issues": res["detected_issues"],
         }
+
+    def audit_and_generate_video_metadata(
+        self,
+        filmstrip_path: Path,
+        video_path: Path,
+        video_stats: Optional[Dict[str, Any]] = None,
+        prompt_hint: Optional[str] = None,
+        log_callback=None,
+    ) -> Dict[str, Any]:
+        """
+        Single-call Free-Tier Vision QC + 3-Tier Adobe Stock Video SEO Metadata
+        using a 3-frame filmstrip (Start | 5.0s Adobe Thumbnail | End).
+        Falls back gracefully to LocalMetadataEngine(asset_type='video') when offline.
+        """
+        folder_hint = prompt_hint or video_path.parent.name.replace("_result", "").replace("_upscaled", "")
+        if folder_hint.lower() in ("raw", "result", "upscaled", "input", "microstock_generator", "microstock-generator", ""):
+            folder_hint = ""
+        file_hint = video_path.stem.replace("_", " ").replace("-", " ")
+        theme_hint = (
+            f"{folder_hint} {file_hint}".strip()
+            if folder_hint and folder_hint.lower() not in file_hint.lower()
+            else (file_hint or folder_hint or "commercial motion background")
+        )
+
+        if not self.llm.available_vision_providers():
+            cat_id, cat_name = LocalMetadataEngine.infer_category(theme_hint, default_id=8)
+            title = LocalMetadataEngine.generate_title(
+                theme_hint, asset_type="video", max_chars=self.config.max_title_chars
+            )
+            keywords = LocalMetadataEngine.generate_keywords(
+                theme_hint, asset_type="video", max_count=self.config.max_keywords
+            )
+            return {
+                "passed": True,
+                "score": 1.0,
+                "detected_issues": [],
+                "reasons": ["Vision AI bypassed (no GEMINI_API_KEY or OPENROUTER_API_KEY in .env)."],
+                "title": title,
+                "keywords": keywords,
+                "category_id": cat_id,
+                "category_name": cat_name,
+                "suggested_filename": sanitize_filename(
+                    video_path.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                ),
+                "provider": "offline_local_metadata",
+            }
+
+        try:
+            thumb_bytes = self._prepare_thumbnail_bytes(filmstrip_path, max_dim=1536)
+        except Exception as e:
+            return {
+                "passed": False,
+                "score": 0.0,
+                "detected_issues": [f"Filmstrip read error: {e}"],
+                "reasons": ["Could not open 3-frame video filmstrip for Vision QC."],
+                "title": "",
+                "keywords": [],
+                "category_id": 8,
+                "category_name": ADOBE_STOCK_CATEGORIES[8],
+                "suggested_filename": sanitize_filename(
+                    video_path.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                ),
+                "provider": "error",
+            }
+
+        categories_ref = ", ".join(f"{k}:{v}" for k, v in ADOBE_STOCK_CATEGORIES.items())
+        vstats = video_stats or {}
+        orient = vstats.get("orientation", "horizontal")
+        dur = vstats.get("duration_sec", 8.0)
+        res_str = vstats.get("resolution", "1920x1080")
+
+        system_prompt = (
+            "You are a Top-1% Adobe Stock Video SEO Consultant AND Senior Motion Footage QA Inspector.\n"
+            "You are viewing a 3-panel horizontal filmstrip from ONE commercial video clip:\n"
+            "  - LEFT panel: Start frame (~1.0s)\n"
+            "  - CENTER panel (highlighted): Exact 5.0s frame — Adobe Stock automatically uses THIS frame as the search thumbnail!\n"
+            "  - RIGHT panel: End frame (~1s before end)\n\n"
+            "Perform TWO tasks in ONE strict JSON response:\n\n"
+            "TASK 1 — VIDEO QUALITY & TEMPORAL CONSISTENCY AUDIT:\n"
+            "  - 5th-Second Thumbnail Check (CRITICAL): Is the CENTER 5s panel crisp, balanced, and free of melting/morphing?\n"
+            "  - Temporal Consistency: Do subjects remain physically coherent from Start -> 5s -> End without sudden morphing, "
+            "weird extra limbs, flickering geometry, or scene cuts?\n"
+            "  - Corner Watermarks & Garbled Text: Reject if ANY visible corner watermark/logo or garbled AI pseudo-text appears.\n"
+            "  - VFX Overlays: If on black background, verify clean pure black background with zero gray patches.\n"
+            "Set 'passed': false if any clear visual defect, morphing, garbled text, or visible watermark exists (score < 0.72).\n\n"
+            "TASK 2 — 3-TIER ADOBE STOCK VIDEO SEO METADATA (35% Royalty Market):\n"
+            "  1. 'title' (max 70 chars, plain English phrase, NO commas, NO brands, NO '4k'/'hd'/'ai'):\n"
+            "     Formula: [Motion/Camera] + [Exact Subject & Color/Material] + [Action/Mood] + [Use/Background]\n"
+            "     GOOD: 'Slow flowing navy blue silk waves corporate motion background'\n"
+            "     GOOD: 'Golden sparks rising on solid black background slow motion overlay'\n"
+            "  2. 'keywords' (array of 35-45 lowercase English keywords, strictly ordered by search weight):\n"
+            "     - #1-#10: Exact subject, motion verb, format ('motion background', 'overlay', 'slow motion', 'aerial', 'podium').\n"
+            "     - #11-#25: Colors, materials, lighting, camera move, orientation ('vertical', 'copy space', 'black background').\n"
+            "     - #26-#45: Buyer intent ('corporate', 'presentation', 'screen blend', 'premiere', 'reels', 'e-commerce').\n"
+            "     - NEVER include '4k', '8k', 'hd', 'ai generated', 'generative ai', 'veo', 'photorealistic', 'high quality'.\n"
+            f"  3. 'category_id': Exact integer 1-21 from Adobe Stock taxonomy: {categories_ref}.\n"
+            "  4. 'filename_slug': Specific descriptive snake_case slug (max 22 chars, ASCII only).\n\n"
+            "Respond ONLY in valid JSON:\n"
+            '{"passed": true, "score": 0.92, "detected_issues": [], '
+            '"reasons": ["Sharp 5s thumbnail, consistent motion across frames, clean copy space"], '
+            '"title": "...", "keywords": [...], "category_id": 8, "filename_slug": "navy_silk_motion_bg"}'
+        )
+
+        user_prompt = (
+            f"Video clip info: orientation={orient}, resolution={res_str}, duration={dur}s. "
+            f"Context hint: {theme_hint}. Audit Start/5s-Thumb/End frames and generate Adobe Stock Video SEO metadata."
+        )
+
+        data, provider = self.llm.analyze_image_json(
+            image_bytes=thumb_bytes,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            mime_type="image/jpeg",
+            log_callback=log_callback,
+        )
+
+        if not data:
+            cat_id, cat_name = LocalMetadataEngine.infer_category(theme_hint, default_id=8)
+            title = LocalMetadataEngine.generate_title(
+                theme_hint, asset_type="video", max_chars=self.config.max_title_chars
+            )
+            keywords = LocalMetadataEngine.generate_keywords(
+                theme_hint, asset_type="video", max_count=self.config.max_keywords
+            )
+            return {
+                "passed": True,
+                "score": 0.85,
+                "detected_issues": [],
+                "reasons": [f"Vision API unavailable ({provider}); fell back to local video metadata."],
+                "title": title,
+                "keywords": keywords,
+                "category_id": cat_id,
+                "category_name": cat_name,
+                "suggested_filename": sanitize_filename(
+                    video_path.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                ),
+                "provider": f"fallback_local ({provider})",
+            }
+
+        raw_title = str(data.get("title", "")).strip() or LocalMetadataEngine.generate_title(
+            theme_hint, asset_type="video"
+        )
+        clean_title, _ = lint_title(raw_title, max_chars=self.config.max_title_chars)
+
+        raw_kw = data.get("keywords", [])
+        if isinstance(raw_kw, str):
+            raw_kw = [k.strip() for k in raw_kw.split(",") if k.strip()]
+        clean_kw, _ = lint_keywords(list(raw_kw), max_count=self.config.max_keywords)
+        specific_kw = [k for k in clean_kw if k not in GENERIC_FILLER_KEYWORDS]
+        if len(specific_kw) >= 15:
+            clean_kw = specific_kw
+        if len(clean_kw) < self.config.min_keywords:
+            fallback_kw = LocalMetadataEngine.generate_keywords(
+                clean_title or theme_hint, asset_type="video", max_count=self.config.max_keywords
+            )
+            for k in fallback_kw:
+                if k not in clean_kw and k not in GENERIC_FILLER_KEYWORDS and len(clean_kw) < self.config.max_keywords:
+                    clean_kw.append(k)
+
+        cat_id = normalize_category_id(data.get("category_id", 8))
+        cat_name = ADOBE_STOCK_CATEGORIES[cat_id]
+        raw_slug = str(data.get("filename_slug", "")).strip() or video_path.stem
+        suggested_filename = sanitize_filename(raw_slug, ext=".mp4", max_len=self.config.max_filename_chars)
+
+        score = float(data.get("score", 0.9))
+        passed = bool(data.get("passed", score >= 0.72))
+
+        return {
+            "passed": passed,
+            "score": round(score, 2),
+            "detected_issues": list(data.get("detected_issues", [])),
+            "reasons": list(data.get("reasons", [])),
+            "title": clean_title,
+            "keywords": clean_kw,
+            "category_id": cat_id,
+            "category_name": cat_name,
+            "suggested_filename": suggested_filename,
+            "provider": provider,
+        }

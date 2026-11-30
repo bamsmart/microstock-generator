@@ -27,6 +27,7 @@ from .dedup import (
     PortfolioIndex,
     compute_phash,
     filter_near_duplicates,
+    hamming_distance,
     validate_raw_image_readable,
 )
 from .logger import RunLogger
@@ -35,13 +36,17 @@ from .metadata import MetadataEngine
 from .postprocess import PostProcessor
 from .prompt_matcher import load_recent_prompt_entries, match_prompt_filename_stem
 from .qa_auditor import VisionQAAuditor
-from .qa_preview import generate_qa_contact_sheet
+from .qa_preview import generate_qa_contact_sheet, generate_video_qa_contact_sheet
 from .semantic_audit import SemanticAuditor
 from .upscaler import UpscaylEngine
 from .validator import TechnicalValidator
+from .video_processor import VideoProcessor
 
 Image.MAX_IMAGE_PIXELS = 250_000_000
-RESULT_EXTS = (".png", ".jpg", ".jpeg")
+IMAGE_RESULT_EXTS = (".png", ".jpg", ".jpeg")
+VIDEO_RESULT_EXTS = (".mp4", ".mov")
+RESULT_EXTS = IMAGE_RESULT_EXTS + VIDEO_RESULT_EXTS
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
 
 
 class _BatchLock:
@@ -150,6 +155,7 @@ class PipelineCoordinator:
         self.validator = TechnicalValidator(self.config)
         self.qa_auditor = VisionQAAuditor(self.config)
         self.metadata_engine = MetadataEngine(self.config)
+        self.video_processor = VideoProcessor(self.config)
         self.semantic_auditor = SemanticAuditor(
             model_name=self.config.semantic_model_name,
             pretrained=self.config.semantic_pretrained,
@@ -230,7 +236,8 @@ class PipelineCoordinator:
                 self.log(f"  ⏭️  Skipping missing result asset during recovery: {res_file.name}")
                 continue
 
-            img_type = "isolated" if res_file.suffix.lower() == ".png" else "scene"
+            is_video = res_file.suffix.lower() in VIDEO_RESULT_EXTS
+            img_type = "video" if is_video else ("isolated" if res_file.suffix.lower() == ".png" else "scene")
             csv_row = existing_csv.get(res_file.name, {})
             man_rec = manifest.get_record_by_output_name(res_file.name)
             has_csv = bool(str(csv_row.get("Title", "")).strip() and str(csv_row.get("Keywords", "")).strip())
@@ -259,6 +266,16 @@ class PipelineCoordinator:
                         keywords = list(cached["keywords"])
                         category_id = int(cached.get("category_id", 8))
                         raw_hash = str(cached.get("raw_hash", ""))
+                    elif is_video:
+                        self.log(f"  🔧 Recovering offline metadata for existing video result: {res_file.name}...")
+                        local_meta = self.metadata_engine.generate_metadata_for_image(
+                            res_file,
+                            prompt_hint=prompt_hint or folder.name,
+                            asset_type="video",
+                        )
+                        title = str(local_meta.get("title", "")).strip()
+                        keywords = list(local_meta.get("keywords", []))
+                        category_id = int(local_meta.get("category_id", 8))
                     elif self.config.enable_vision_metadata:
                         self.log(f"  🔧 Recovering Vision SEO metadata for existing result: {res_file.name}...")
                         meta_res = self.qa_auditor.audit_and_generate_metadata(
@@ -285,32 +302,60 @@ class PipelineCoordinator:
                     self.log(f"  ⏭️  Skipping missing result asset during recovery: {res_file.name}")
                     continue
 
-                if embed_enabled and title and not has_man:
-                    MetadataEngine.embed_metadata(
-                        res_file, title=title, keywords=keywords, log_callback=self.log
-                    )
+                if is_video:
+                    v_probe = self.video_processor.probe_video(res_file)
+                    if not v_probe.get("readable"):
+                        continue
+                    if not has_man:
+                        f_hash = calculate_file_hash(res_file)
+                        manifest.record_asset(
+                            file_hash=f_hash,
+                            original_name=orig_stem,
+                            output_name=res_file.name,
+                            asset_type="video",
+                            dimensions=(v_probe.get("width", 0), v_probe.get("height", 0)),
+                            megapixels=round((v_probe.get("width", 0) * v_probe.get("height", 0)) / 1_000_000, 2),
+                            file_size_mb=v_probe.get("file_size_mb", 0.0),
+                            prompt=prompt_hint or folder.name,
+                            title=title,
+                            keywords=keywords,
+                            category_id=category_id,
+                            raw_hash=raw_hash,
+                            extra={
+                                "duration_sec": v_probe.get("duration_sec"),
+                                "fps": v_probe.get("fps"),
+                                "video_codec": v_probe.get("video_codec"),
+                                "has_audio": v_probe.get("has_audio"),
+                                "orientation": v_probe.get("orientation"),
+                            },
+                        )
+                else:
+                    if embed_enabled and title and not has_man:
+                        MetadataEngine.embed_metadata(
+                            res_file, title=title, keywords=keywords, log_callback=self.log
+                        )
 
-                val_res = self.validator.validate_asset(res_file, asset_type=img_type)
-                if val_res.get("missing"):
-                    self.log(f"  ⏭️  Skipping missing result asset during recovery: {res_file.name}")
-                    continue
+                    val_res = self.validator.validate_asset(res_file, asset_type=img_type)
+                    if val_res.get("missing"):
+                        self.log(f"  ⏭️  Skipping missing result asset during recovery: {res_file.name}")
+                        continue
 
-                if not has_man:
-                    f_hash = calculate_file_hash(res_file)
-                    manifest.record_asset(
-                        file_hash=f_hash,
-                        original_name=orig_stem,
-                        output_name=res_file.name,
-                        asset_type=img_type,
-                        dimensions=(val_res["stats"].get("width", 0), val_res["stats"].get("height", 0)),
-                        megapixels=val_res["stats"].get("megapixels", 0.0),
-                        file_size_mb=val_res["stats"].get("file_size_mb", 0.0),
-                        prompt=prompt_hint or folder.name,
-                        title=title,
-                        keywords=keywords,
-                        category_id=category_id,
-                        raw_hash=raw_hash,
-                    )
+                    if not has_man:
+                        f_hash = calculate_file_hash(res_file)
+                        manifest.record_asset(
+                            file_hash=f_hash,
+                            original_name=orig_stem,
+                            output_name=res_file.name,
+                            asset_type=img_type,
+                            dimensions=(val_res["stats"].get("width", 0), val_res["stats"].get("height", 0)),
+                            megapixels=val_res["stats"].get("megapixels", 0.0),
+                            file_size_mb=val_res["stats"].get("file_size_mb", 0.0),
+                            prompt=prompt_hint or folder.name,
+                            title=title,
+                            keywords=keywords,
+                            category_id=category_id,
+                            raw_hash=raw_hash,
+                        )
 
                 rows_to_export.append({
                     "filename": res_file.name,
@@ -346,11 +391,13 @@ class PipelineCoordinator:
         folder: Path,
         asset_type: str = "auto",
         prompt_hint: Optional[str] = None,
-        custom_output_folder: Optional[Path] = None
+        custom_output_folder: Optional[Path] = None,
+        skip_video: bool = False,
+        only_video: bool = False,
     ) -> Dict[str, Any]:
         """
-        Process a single batch folder through the full Step 4 pipeline.
-        Outputs production-ready images, adobe_stock_metadata.csv, manifest.json,
+        Process a single batch folder through the full Step 4 pipeline (Images + Videos).
+        Outputs production-ready assets, adobe_stock_metadata.csv, manifest.json,
         qa_contact_sheet.jpg, and .txt run log. Guarded by atomic .pipeline.lock.
         """
         with _BatchLock(folder / ".pipeline.lock") as lock:
@@ -375,14 +422,30 @@ class PipelineCoordinator:
                 asset_type=asset_type,
                 prompt_hint=prompt_hint,
                 custom_output_folder=custom_output_folder,
+                skip_video=skip_video,
+                only_video=only_video,
             )
+
+    def _resolve_portfolio_index(self, folder: Path) -> PortfolioIndex:
+        portfolio_dir = folder.parent
+        if self.config.base_dir is not None:
+            try:
+                base_res = self.config.base_dir.resolve()
+                fld_res = folder.resolve()
+                if (fld_res == base_res or base_res in fld_res.parents) and self.config.base_dir.exists():
+                    portfolio_dir = self.config.base_dir
+            except (PermissionError, OSError):
+                portfolio_dir = folder.parent
+        return PortfolioIndex(portfolio_dir / ".portfolio_index.json")
 
     def _process_batch_folder_locked(
         self,
         folder: Path,
         asset_type: str = "auto",
         prompt_hint: Optional[str] = None,
-        custom_output_folder: Optional[Path] = None
+        custom_output_folder: Optional[Path] = None,
+        skip_video: bool = False,
+        only_video: bool = False,
     ) -> Dict[str, Any]:
         self.log(f"\n==================================================")
         self.log(f"🔄 Processing Folder: [{folder.name}] (Mode: {asset_type.upper()})")
@@ -393,6 +456,7 @@ class PipelineCoordinator:
         self.log(f"==================================================")
 
         valid_exts = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
+        all_raw_exts = valid_exts | VIDEO_EXTENSIONS
         raw_folder = folder / "raw"
 
         # Resolve result folder & load manifest/cache early for per-file incremental skipping & recovery
@@ -407,29 +471,34 @@ class PipelineCoordinator:
         cache_path = folder / ".pipeline_cache.json"
         stage_cache = _load_stage_cache(cache_path)
 
-        # Organize loose images into raw/ if needed
+        # Organize loose images/videos into raw/ if needed
         if not raw_folder.exists():
-            loose_imgs = [
+            loose_assets = [
                 f for f in folder.iterdir()
-                if f.is_file() and f.suffix.lower() in valid_exts and not f.name.startswith(".")
+                if f.is_file() and f.suffix.lower() in all_raw_exts and not f.name.startswith(".")
             ]
-            if loose_imgs:
+            if loose_assets:
                 raw_folder.mkdir(parents=True, exist_ok=True)
-                for img in loose_imgs:
-                    if img.exists():
-                        shutil.move(img, raw_folder / img.name)
+                for item in loose_assets:
+                    if item.exists():
+                        shutil.move(item, raw_folder / item.name)
 
         raw_images = sorted([
             f for f in raw_folder.iterdir()
             if f.is_file() and f.suffix.lower() in valid_exts and not f.name.startswith(".")
-        ]) if raw_folder.exists() else []
+        ]) if (raw_folder.exists() and not only_video) else []
 
-        if not raw_images:
+        raw_videos = sorted([
+            f for f in raw_folder.iterdir()
+            if f.is_file() and f.suffix.lower() in VIDEO_EXTENSIONS and not f.name.startswith(".")
+        ]) if (raw_folder.exists() and not skip_video) else []
+
+        if not raw_images and not raw_videos:
             rec_res = self._reconcile_result_metadata_and_csv(
                 folder, result_folder, manifest, stage_cache, prompt_hint
             )
             if rec_res["reconciled"] == 0:
-                self.log(f"⚠️ No raw images found in '{folder.name}/raw'. Skipping.")
+                self.log(f"⚠️ No raw images or videos found in '{folder.name}/raw'. Skipping.")
             return {
                 "folder": folder.name,
                 "passed": 0,
@@ -441,6 +510,107 @@ class PipelineCoordinator:
                 "csv_path": rec_res["csv_path"],
             }
 
+        img_res: Dict[str, Any] = {
+            "passed": 0,
+            "skipped": 0,
+            "failed": 0,
+            "ai_rejected": 0,
+            "validation_by_name": {},
+        }
+        if raw_images:
+            img_res = self._process_images_in_batch(
+                folder=folder,
+                raw_images=raw_images,
+                result_folder=result_folder,
+                manifest=manifest,
+                cache_path=cache_path,
+                stage_cache=stage_cache,
+                asset_type=asset_type,
+                prompt_hint=prompt_hint,
+            )
+
+        vid_res: Dict[str, Any] = {
+            "passed": 0,
+            "skipped": 0,
+            "failed": 0,
+            "ai_rejected": 0,
+            "sheet_items": [],
+        }
+        if raw_videos:
+            vid_res = self._process_videos_in_batch(
+                folder=folder,
+                raw_videos=raw_videos,
+                result_folder=result_folder,
+                manifest=manifest,
+                cache_path=cache_path,
+                stage_cache=stage_cache,
+                prompt_hint=prompt_hint,
+            )
+
+        rec_res = self._reconcile_result_metadata_and_csv(
+            folder, result_folder, manifest, stage_cache, prompt_hint
+        )
+        csv_path = result_folder / "adobe_stock_metadata.csv"
+        final_csv = rec_res["csv_path"] if rec_res["csv_path"] else (csv_path if csv_path.exists() else None)
+
+        total_passed = img_res["passed"] + vid_res["passed"]
+        total_skipped = img_res["skipped"] + vid_res["skipped"]
+        total_failed = img_res["failed"] + vid_res["failed"]
+        total_ai_rejected = img_res["ai_rejected"] + vid_res["ai_rejected"]
+
+        if getattr(self.config, "generate_qa_contact_sheet", True):
+            has_img_results = result_folder.exists() and any(
+                f.is_file() and f.suffix.lower() in IMAGE_RESULT_EXTS
+                for f in result_folder.iterdir()
+            )
+            if has_img_results and (img_res["passed"] or rec_res["reconciled"]):
+                qa_sheet_path = generate_qa_contact_sheet(
+                    result_folder,
+                    validation_map=img_res["validation_by_name"],
+                    output_path=folder / "qa_contact_sheet.jpg",
+                )
+                if qa_sheet_path:
+                    self.log(f"🖼️  Dark-Canvas QA Contact Sheet saved: {qa_sheet_path}")
+
+            if vid_res["sheet_items"]:
+                vid_sheet_name = "qa_video_contact_sheet.jpg" if has_img_results else "qa_contact_sheet.jpg"
+                vid_sheet_path = generate_video_qa_contact_sheet(
+                    vid_res["sheet_items"],
+                    output_path=folder / vid_sheet_name,
+                )
+                if vid_sheet_path:
+                    self.log(f"🎬 Video QA Contact Sheet saved: {vid_sheet_path}")
+        shutil.rmtree(folder / ".video_qa_frames", ignore_errors=True)
+
+        self.log(
+            f"\n🎉 Finished! {total_passed} new + {rec_res['reconciled']} recovered asset(s) "
+            f"(Images: {img_res['passed']}, Videos: {vid_res['passed']}) ready in: {result_folder}"
+        )
+
+        return {
+            "folder": folder.name,
+            "passed": total_passed,
+            "skipped": total_skipped,
+            "reconciled": rec_res["reconciled"],
+            "failed": total_failed,
+            "ai_rejected": total_ai_rejected,
+            "video_passed": vid_res["passed"],
+            "image_passed": img_res["passed"],
+            "result_folder": result_folder,
+            "csv_path": final_csv,
+        }
+
+    def _process_images_in_batch(
+        self,
+        folder: Path,
+        raw_images: List[Path],
+        result_folder: Path,
+        manifest: ManifestManager,
+        cache_path: Path,
+        stage_cache: Dict[str, Any],
+        asset_type: str = "auto",
+        prompt_hint: Optional[str] = None,
+    ) -> Dict[str, Any]:
         raw_hashes: Dict[str, str] = {}
         pending_raw_images: List[Path] = []
         skipped_count = 0
@@ -459,7 +629,6 @@ class PipelineCoordinator:
 
             existing_out = manifest.is_raw_already_processed(r_hash, img.stem, result_folder)
             if not existing_out and result_folder.exists():
-                # Backward-compatible check for legacy results without manifest.json
                 for ext in (".png", ".jpg"):
                     cand_name = sanitize_filename(img.stem, ext=ext, max_len=self.config.max_filename_chars)
                     if (result_folder / cand_name).exists():
@@ -473,19 +642,13 @@ class PipelineCoordinator:
                 pending_raw_images.append(img)
 
         if not pending_raw_images:
-            rec_res = self._reconcile_result_metadata_and_csv(
-                folder, result_folder, manifest, stage_cache, prompt_hint
-            )
-            self.log(f"✅ All {skipped_count} raw image(s) in '{folder.name}' are already in '{result_folder.name}/'. Nothing new to process.")
+            self.log(f"✅ All {skipped_count} raw image(s) in '{folder.name}' are already in '{result_folder.name}/'.")
             return {
-                "folder": folder.name,
                 "passed": 0,
                 "skipped": skipped_count,
-                "reconciled": rec_res["reconciled"],
                 "failed": 0,
                 "ai_rejected": 0,
-                "result_folder": result_folder,
-                "csv_path": rec_res["csv_path"],
+                "validation_by_name": {},
             }
 
         # 1. Corrupt Image Preflight + pHash Deduplication (within batch & cross-batch portfolio)
@@ -504,18 +667,12 @@ class PipelineCoordinator:
         pending_raw_images = healthy_raw_images
 
         if not pending_raw_images:
-            rec_res = self._reconcile_result_metadata_and_csv(
-                folder, result_folder, manifest, stage_cache, prompt_hint
-            )
             return {
-                "folder": folder.name,
                 "passed": 0,
                 "skipped": skipped_count,
-                "reconciled": rec_res["reconciled"],
-                "failed": 0,
+                "failed": len(raw_images) - skipped_count,
                 "ai_rejected": 0,
-                "result_folder": result_folder,
-                "csv_path": rec_res["csv_path"],
+                "validation_by_name": {},
             }
 
         self.log(f"\n[1/5] Perceptual Hash Deduplication ({len(pending_raw_images)} new image(s), {skipped_count} skipped)...")
@@ -680,18 +837,12 @@ class PipelineCoordinator:
         qa_passed_images = [p for p in qa_passed_images if p.exists()]
         if not qa_passed_images:
             self.log("⚠️ No images passed AI Quality Control. Skipping upscaling and export.")
-            rec_res = self._reconcile_result_metadata_and_csv(
-                folder, result_folder, manifest, stage_cache, prompt_hint
-            )
             return {
-                "folder": folder.name,
                 "passed": 0,
                 "skipped": skipped_count,
-                "reconciled": rec_res["reconciled"],
                 "failed": len(pending_raw_images),
                 "ai_rejected": ai_rejected_count,
-                "result_folder": result_folder,
-                "csv_path": rec_res["csv_path"],
+                "validation_by_name": {},
             }
 
         # 3. Smart Adaptive Upscale (Upscayl CLI) — skips already-upscaled OR raw >= skip_upscale_if_above_mp
@@ -1024,34 +1175,396 @@ class PipelineCoordinator:
         if passed_records:
             portfolio_index.save()
 
-        # Final reconciliation: recover any missing metadata/CSV & prune any deleted files from CSV
-        rec_res = self._reconcile_result_metadata_and_csv(
-            folder, result_folder, manifest, stage_cache, prompt_hint
-        )
-        final_csv = rec_res["csv_path"] if rec_res["csv_path"] else (csv_path if csv_path.exists() else None)
-
-        # Generate dark-background QA contact sheet outside result/ for 10-second human inspection
-        if getattr(self.config, "generate_qa_contact_sheet", True) and (passed_records or rec_res["reconciled"]):
-            qa_sheet_path = generate_qa_contact_sheet(
-                result_folder,
-                validation_map=validation_by_name,
-                output_path=folder / "qa_contact_sheet.jpg",
-            )
-            if qa_sheet_path:
-                self.log(f"🖼️  Dark-Canvas QA Contact Sheet saved: {qa_sheet_path}")
-
-        self.log(f"\n🎉 Finished! {len(passed_records)} new + {rec_res['reconciled']} recovered asset(s) ready in: {result_folder}")
-
         return {
-            "folder": folder.name,
             "passed": len(passed_records),
             "skipped": skipped_count,
-            "reconciled": rec_res["reconciled"],
             "failed": max(0, len(pending_raw_images) - len(passed_records)),
             "ai_rejected": ai_rejected_count,
-            "result_folder": result_folder,
-            "csv_path": final_csv,
+            "validation_by_name": validation_by_name,
         }
+
+    def _process_videos_in_batch(
+        self,
+        folder: Path,
+        raw_videos: List[Path],
+        result_folder: Path,
+        manifest: ManifestManager,
+        cache_path: Path,
+        stage_cache: Dict[str, Any],
+        prompt_hint: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Process raw Google Flow (Veo) video clips through Adobe Stock's 5-stage video pipeline:
+        [1/5] ffprobe/OpenCV preflight (5-60s, 1080p/4K exact res, FPS check)
+        [2/5] Keyframe extraction (Start, t=5.0s Adobe thumbnail, End) + pHash dedup
+        [3/5] 3-frame filmstrip Vision QC + 3-tier Video SEO + Step-1 prompt-pack naming (.mp4)
+        [4/5] FFmpeg clean (-an strip audio, H.264 yuv420p CRF 18, +faststart, optional FPS conform)
+        [5/5] Final video validation, manifest, portfolio index, CSV & sheet items
+        """
+        self.log(f"\n🎬 Video Pipeline: Detected {len(raw_videos)} raw video clip(s) in '{folder.name}/raw'")
+
+        raw_hashes: Dict[str, str] = {}
+        pending_videos: List[Path] = []
+        skipped_count = 0
+
+        for vid in raw_videos:
+            if not vid.exists():
+                continue
+            try:
+                r_hash = calculate_file_hash(vid)
+            except FileNotFoundError:
+                continue
+            except Exception:
+                r_hash = ""
+            raw_hashes[vid.stem] = r_hash
+
+            existing_out = manifest.is_raw_already_processed(r_hash, vid.stem, result_folder)
+            if not existing_out and result_folder.exists():
+                cand_name = sanitize_filename(vid.stem, ext=".mp4", max_len=self.config.max_filename_chars)
+                if (result_folder / cand_name).exists():
+                    existing_out = cand_name
+
+            if existing_out:
+                skipped_count += 1
+                self.log(f"  ⏭️  Video already in result/: {vid.name} -> {existing_out} (skipping)")
+            else:
+                pending_videos.append(vid)
+
+        if not pending_videos:
+            self.log(f"✅ All {skipped_count} raw video(s) in '{folder.name}' are already in '{result_folder.name}/'.")
+            return {"passed": 0, "skipped": skipped_count, "failed": 0, "ai_rejected": 0, "sheet_items": []}
+
+        # [1/5] Raw Video Preflight (Duration, 1080p/4K Resolution, FPS)
+        self.log(f"\n[1/5] Video Technical Preflight ({len(pending_videos)} new clip(s), {skipped_count} skipped)...")
+        rejected_qa_folder = folder / "rejected_qa"
+        preflight_passed: List[tuple] = []
+        failed_count = 0
+
+        for vid in pending_videos:
+            probe = self.video_processor.probe_video(vid)
+            vcheck = self.video_processor.validate_raw_video(probe)
+            if not vcheck["passed"]:
+                failed_count += 1
+                self.log(f"  ❌ Video preflight FAILED for {vid.name}: {vcheck['errors']}")
+                rejected_qa_folder.mkdir(parents=True, exist_ok=True)
+                if vid.exists():
+                    shutil.move(vid, rejected_qa_folder / vid.name)
+                continue
+            for w in vcheck["warnings"]:
+                self.log(f"  ⚠️ {vid.name}: {w}")
+            preflight_passed.append((vid, probe, vcheck))
+
+        if not preflight_passed:
+            return {"passed": 0, "skipped": skipped_count, "failed": failed_count, "ai_rejected": 0, "sheet_items": []}
+
+        # [2/5] Keyframe Extraction (t=5.0s Adobe Thumbnail) + pHash Deduplication
+        self.log(f"\n[2/5] Keyframe Extraction (Start / 5s Thumbnail / End) & Dedup...")
+        tmp_root = folder / ".video_tmp"
+        dup_folder = folder / "rejected_similar"
+        portfolio_index = self._resolve_portfolio_index(folder)
+
+        batch_phashes: List[tuple] = []
+        dedup_passed: List[tuple] = []
+
+        try:
+            for vid, probe, vcheck in preflight_passed:
+                clip_tmp = tmp_root / vid.stem
+                kf = self.video_processor.extract_key_frames(
+                    vid,
+                    out_dir=clip_tmp,
+                    duration_sec=probe.get("duration_sec"),
+                    check_sec=self.config.video_thumbnail_check_sec,
+                )
+                if not kf.get("ok"):
+                    failed_count += 1
+                    self.log(f"  ❌ Keyframe extraction failed for {vid.name}: {kf.get('error')}")
+                    rejected_qa_folder.mkdir(parents=True, exist_ok=True)
+                    if vid.exists():
+                        shutil.move(vid, rejected_qa_folder / vid.name)
+                    continue
+
+                ph = str(kf.get("thumb_phash") or "")
+                is_dup = False
+                for prev_vid, prev_ph in batch_phashes:
+                    dist = hamming_distance(ph, prev_ph)
+                    if dist <= self.config.dedup_phash_threshold:
+                        is_dup = True
+                        failed_count += 1
+                        dup_folder.mkdir(parents=True, exist_ok=True)
+                        if vid.exists():
+                            shutil.move(vid, dup_folder / vid.name)
+                        self.log(f"  ⚠️ Video duplicate blocked: {vid.name} (5s thumb dist={dist} to {prev_vid.name})")
+                        break
+                if is_dup:
+                    continue
+
+                if getattr(self.config, "portfolio_dedup_enabled", True) and ph:
+                    match = portfolio_index.find_similar_phash(
+                        ph,
+                        threshold=int(getattr(self.config, "portfolio_dedup_threshold", 6)),
+                        exclude_filename=sanitize_filename(vid.stem, ext=".mp4", max_len=self.config.max_filename_chars),
+                    )
+                    if match is not None:
+                        prev_entry, dist = match
+                        failed_count += 1
+                        dup_folder.mkdir(parents=True, exist_ok=True)
+                        if vid.exists():
+                            shutil.move(vid, dup_folder / vid.name)
+                        self.log(
+                            f"  ⚠️ Portfolio video duplicate blocked: {vid.name} closely matches "
+                            f"'{prev_entry.get('batch')}/{prev_entry.get('filename')}' (dist={dist})"
+                        )
+                        continue
+
+                batch_phashes.append((vid, ph))
+                dedup_passed.append((vid, probe, vcheck, kf))
+
+            if not dedup_passed:
+                return {"passed": 0, "skipped": skipped_count, "failed": failed_count, "ai_rejected": 0, "sheet_items": []}
+
+            # [3/5] Vision QC + 3-Tier Video SEO Metadata
+            self.log(f"\n[3/5] Video Filmstrip Vision QC & Adobe Stock SEO ({len(dedup_passed)} clip(s))...")
+            cached_meta = stage_cache.setdefault("meta_by_stem", {})
+            rejected_ai_folder = folder / "rejected_ai_qa"
+            ai_rejected_count = 0
+            qa_passed: List[tuple] = []
+
+            for idx, (vid, probe, vcheck, kf) in enumerate(dedup_passed, start=1):
+                r_hash = raw_hashes.get(vid.stem, "")
+                cached_entry = cached_meta.get(vid.stem)
+
+                if (
+                    cached_entry
+                    and cached_entry.get("raw_hash") == r_hash
+                    and cached_entry.get("title")
+                    and cached_entry.get("asset_type") == "video"
+                ):
+                    meta_res = dict(cached_entry)
+                    self.log(f"  ♻️  Reusing cached Video QC+SEO [{idx}/{len(dedup_passed)}]: {vid.name} ✅")
+                elif self.config.enable_ai_qa or self.config.enable_vision_metadata:
+                    self.log(f"  🔎 [{idx}/{len(dedup_passed)}] Inspecting 3-frame filmstrip for '{vid.name}'...")
+                    meta_res = self.qa_auditor.audit_and_generate_video_metadata(
+                        filmstrip_path=kf["filmstrip_path"],
+                        video_path=vid,
+                        video_stats=probe,
+                        prompt_hint=prompt_hint or folder.name,
+                        log_callback=self.log,
+                    )
+                else:
+                    local_meta = self.metadata_engine.generate_metadata_for_image(
+                        vid, prompt_hint=prompt_hint or folder.name, asset_type="video"
+                    )
+                    meta_res = {
+                        "passed": True,
+                        "score": 1.0,
+                        "reasons": ["Offline video metadata"],
+                        "detected_issues": [],
+                        "title": local_meta["title"],
+                        "keywords": local_meta["keywords"],
+                        "category_id": local_meta["category_id"],
+                        "suggested_filename": sanitize_filename(
+                            vid.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                        ),
+                        "provider": "offline_local_metadata",
+                    }
+
+                if self.config.enable_ai_qa and not meta_res.get("passed", True):
+                    ai_rejected_count += 1
+                    failed_count += 1
+                    issues = ", ".join(meta_res.get("detected_issues") or meta_res.get("reasons") or ["Failed Video QC"])
+                    self.log(f"  ❌ Video AI QC REJECTED '{vid.name}' (Score: {meta_res.get('score')}): {issues}")
+                    rejected_ai_folder.mkdir(parents=True, exist_ok=True)
+                    if vid.exists():
+                        shutil.move(vid, rejected_ai_folder / vid.name)
+                    continue
+
+                self.log(
+                    f"  ✅ Video QC PASSED ({meta_res.get('provider')}, score={meta_res.get('score')}): "
+                    f"\"{meta_res.get('title')}\" | {len(meta_res.get('keywords', []))} kw"
+                )
+                cached_meta[vid.stem] = {
+                    **meta_res,
+                    "asset_type": "video",
+                    "raw_hash": r_hash,
+                }
+                qa_passed.append((vid, probe, vcheck, kf, meta_res))
+                _save_stage_cache(cache_path, stage_cache)
+
+            if not qa_passed:
+                return {
+                    "passed": 0,
+                    "skipped": skipped_count,
+                    "failed": failed_count,
+                    "ai_rejected": ai_rejected_count,
+                    "sheet_items": [],
+                }
+
+            # [4/5] FFmpeg Clean (-an, H.264 yuv420p CRF 18, +faststart) & Auto Prompt-Pack Naming
+            result_folder.mkdir(parents=True, exist_ok=True)
+            self.log(f"\n[4/5] FFmpeg Audio Strip & Adobe Stock Video Normalization -> {result_folder}...")
+            prompt_entries = self._load_prompt_entries_for_folder(folder)
+            claimed_filenames: Set[str] = set()
+            csv_path = result_folder / "adobe_stock_metadata.csv"
+            sheet_dir = folder / ".video_qa_frames"
+            sheet_items: List[Dict[str, Any]] = []
+            passed_count = 0
+
+            for vid, probe, vcheck, kf, meta in qa_passed:
+                preferred_name = meta.get("suggested_filename") or sanitize_filename(
+                    vid.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                )
+                preferred_stem = Path(preferred_name).stem
+
+                matched_prompt = match_prompt_filename_stem(
+                    title=str(meta.get("title", "")),
+                    keywords=list(meta.get("keywords", [])),
+                    orig_stem=vid.stem,
+                    folder_name=folder.name,
+                    asset_type="video",
+                    prompt_entries=prompt_entries,
+                    vision_slug=preferred_stem,
+                )
+                if matched_prompt is not None:
+                    matched_stem, _, match_score = matched_prompt
+                    preferred_stem = matched_stem
+                    matched_filename = sanitize_filename(
+                        preferred_stem, ext=".mp4", max_len=self.config.max_filename_chars
+                    )
+                    meta["suggested_filename"] = matched_filename
+                    if vid.stem in cached_meta:
+                        cached_meta[vid.stem]["suggested_filename"] = matched_filename
+                        _save_stage_cache(cache_path, stage_cache)
+                    self.log(f"  🎯 Matched Step-1 video prompt naming: '{vid.stem}' -> '{matched_filename}' (score={match_score})")
+
+                clean_filename = sanitize_filename(preferred_stem, ext=".mp4", max_len=self.config.max_filename_chars)
+                target_out = result_folder / clean_filename
+                collision_idx = 1
+                while target_out.exists() or target_out.name in claimed_filenames:
+                    suffix = f"_{collision_idx}"
+                    stem_len = self.config.max_filename_chars - len(".mp4") - len(suffix)
+                    safe_stem = sanitize_filename(preferred_stem, ext="", max_len=stem_len).rstrip("_-")
+                    target_out = result_folder / f"{safe_stem}{suffix}.mp4"
+                    collision_idx += 1
+                claimed_filenames.add(target_out.name)
+
+                target_fps = vcheck.get("target_fps") if vcheck.get("needs_fps_conform") else None
+                ok_clean, msg = self.video_processor.clean_video_for_adobe(
+                    vid, target_out, probe=probe, target_fps=target_fps, log_callback=self.log
+                )
+                if not ok_clean:
+                    failed_count += 1
+                    self.log(f"  ❌ Video clean FAILED for {vid.name}: {msg}")
+                    continue
+
+                # [5/5] Final Technical Audit, Manifest, Portfolio Index & CSV
+                out_probe = self.video_processor.probe_video(target_out)
+                val_res = self.video_processor.validate_output_video(
+                    target_out, out_probe, thumb_iqa=kf.get("thumb_iqa")
+                )
+                if not val_res["is_valid"]:
+                    failed_count += 1
+                    self.log(f"  ❌ Output video validation FAILED for {target_out.name}: {val_res['errors']}")
+                    rejected_qa_folder.mkdir(parents=True, exist_ok=True)
+                    if target_out.exists():
+                        shutil.move(target_out, rejected_qa_folder / target_out.name)
+                    continue
+
+                title = meta.get("title", "")
+                keywords = meta.get("keywords", [])
+                category_id = meta.get("category_id", 8)
+
+                kw_match = portfolio_index.find_keyword_overlap(
+                    keywords,
+                    threshold=float(getattr(self.config, "max_keyword_overlap_ratio", 0.65)),
+                    exclude_filename=target_out.name,
+                )
+                if kw_match is not None:
+                    prev_entry, ratio = kw_match
+                    val_res["warnings"].append(
+                        f"High keyword overlap ({int(ratio * 100)}%) with '{prev_entry.get('batch')}/{prev_entry.get('filename')}' — diversify SEO keywords."
+                    )
+
+                f_hash = calculate_file_hash(target_out)
+                manifest.record_asset(
+                    file_hash=f_hash,
+                    original_name=vid.stem,
+                    output_name=target_out.name,
+                    asset_type="video",
+                    dimensions=(out_probe.get("width", 0), out_probe.get("height", 0)),
+                    megapixels=round((out_probe.get("width", 0) * out_probe.get("height", 0)) / 1_000_000, 2),
+                    file_size_mb=out_probe.get("file_size_mb", 0.0),
+                    prompt=prompt_hint or folder.name,
+                    title=title,
+                    keywords=keywords,
+                    category_id=category_id,
+                    raw_hash=raw_hashes.get(vid.stem, ""),
+                    extra={
+                        "duration_sec": out_probe.get("duration_sec"),
+                        "fps": out_probe.get("fps"),
+                        "video_codec": out_probe.get("video_codec"),
+                        "has_audio": out_probe.get("has_audio"),
+                        "orientation": out_probe.get("orientation"),
+                    },
+                )
+                portfolio_index.record_asset(
+                    filename=target_out.name,
+                    batch=folder.name,
+                    phash=str(kf.get("thumb_phash") or ""),
+                    keywords=keywords,
+                    clip_vec=None,
+                )
+                if self.config.export_csv:
+                    MetadataEngine.export_adobe_csv(
+                        [{
+                            "filename": target_out.name,
+                            "title": title,
+                            "keywords": keywords,
+                            "category_id": category_id,
+                            "releases": "",
+                        }],
+                        csv_path,
+                    )
+
+                # Copy key frames into persistent preview dir for QA sheet before temp cleanup
+                sheet_dir.mkdir(parents=True, exist_ok=True)
+                s_dst = sheet_dir / f"{target_out.stem}_start.jpg"
+                m_dst = sheet_dir / f"{target_out.stem}_5s.jpg"
+                e_dst = sheet_dir / f"{target_out.stem}_end.jpg"
+                shutil.copy2(kf["start_path"], s_dst)
+                shutil.copy2(kf["thumb_5s_path"], m_dst)
+                shutil.copy2(kf["end_path"], e_dst)
+                sheet_items.append({
+                    "filename": target_out.name,
+                    "start_path": s_dst,
+                    "thumb_5s_path": m_dst,
+                    "end_path": e_dst,
+                    "stats": val_res["stats"],
+                    "warnings": val_res["warnings"],
+                })
+
+                passed_count += 1
+                blur_txt = f" | 5s_blur={val_res['stats']['blur_effect']}" if val_res["stats"].get("blur_effect") is not None else ""
+                audio_txt = "NO AUDIO ✅" if out_probe.get("has_audio") is False else "CHECK AUDIO"
+                self.log(
+                    f"  ✅ VIDEO READY: {target_out.name} ({out_probe.get('resolution')} {out_probe.get('resolution_label')}, "
+                    f"{out_probe.get('fps')}fps, {out_probe.get('duration_sec')}s, {audio_txt}, "
+                    f"{out_probe.get('file_size_mb')} MB{blur_txt}) | Cat #{category_id} | {len(keywords)} kw"
+                )
+                for w in val_res["warnings"]:
+                    self.log(f"     ⚠️ {w}")
+
+            if passed_count > 0:
+                portfolio_index.save()
+
+            return {
+                "passed": passed_count,
+                "skipped": skipped_count,
+                "failed": failed_count,
+                "ai_rejected": ai_rejected_count,
+                "sheet_items": sheet_items,
+            }
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
     def print_submission_checklist(self):
         """Prints a high-visibility reminder of the Adobe Stock Contributor upload requirements."""
@@ -1060,7 +1573,8 @@ class PipelineCoordinator:
         self.log("==================================================")
         self.log("When uploading to https://contributor.stock.adobe.com/:")
         self.log(" 1. 📄 Upload 'adobe_stock_metadata.csv' to auto-fill Title, Keywords & Category.")
-        self.log(" 2. ☑️ Check: 'Created using generative AI tools' (MANDATORY for AI assets)")
+        self.log(" 2. ☑️ Check: 'Created using generative AI tools' (MANDATORY for AI images & videos)")
         self.log(" 3. ☑️ Check: 'People and Property are fictional' (If depicting fictional subjects)")
-        self.log(" 4. 🔍 Inspect at 100% zoom before clicking 'Submit for Review'.")
+        self.log(" 4. 🎬 Videos: Verify zero audio track, 5-60s duration & crisp t=5s thumbnail frame.")
+        self.log(" 5. 🔍 Inspect images at 100% zoom before clicking 'Submit for Review'.")
         self.log("==================================================\n")

@@ -33,7 +33,7 @@ cat > "$PLIST_PATH" <<EOF
     <array>
         <string>/bin/bash</string>
         <string>-lc</string>
-        <string>if [ "\$(date +%H)" = "20" ]; then cd "${SCRIPT_DIR}" &amp;&amp; ./run.sh --research --count 12; fi</string>
+        <string>if [ "\$(date +%H)" = "20" ]; then cd "${SCRIPT_DIR}" &amp;&amp; ./run.sh --research-all; fi</string>
     </array>
     <key>StartCalendarInterval</key>
     <dict>

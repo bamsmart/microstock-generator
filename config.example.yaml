@@ -108,3 +108,23 @@ upload:
   sftp_host: "sftp.contributor.adobestock.com"
   sftp_port: 22
   max_retries: 3
+
+video:
+  ffmpeg_bin: null
+  ffprobe_bin: null
+  min_duration_sec: 5.0
+  max_duration_sec: 60.0
+  allowed_fps: [24, 25, 30, 50, 60]
+  min_height_px: 1080
+  allowed_resolutions: ["1920x1080", "2048x1080", "3840x2160", "4096x2160", "4096x2304", "1080x1920", "2160x3840", "2160x4096", "2304x4096"]
+  max_file_size_mb: 3900.0
+  strip_audio: true
+  codec: "libx264"
+  pixel_format: "yuv420p"
+  crf: 18
+  preset: "medium"
+  conform_nonstandard_fps: true
+  thumbnail_check_sec: 5.0
+  default_prompt_count: 10
+  horizon_min_days: 60
+  horizon_max_days: 120

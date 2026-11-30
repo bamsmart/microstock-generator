@@ -38,6 +38,7 @@ def generate_portfolio_report(
     total_uploaded = 0
     total_isolated = 0
     total_scene = 0
+    total_video = 0
     total_removed = 0
     rejected_ai = 0
     rejected_similar = 0
@@ -78,6 +79,8 @@ def generate_portfolio_report(
                     atype = rec.get("asset_type", "scene")
                     if atype == "isolated":
                         total_isolated += 1
+                    elif atype == "video":
+                        total_video += 1
                     else:
                         total_scene += 1
                     mp = float(rec.get("megapixels", 0.0) or 0.0)
@@ -102,6 +105,13 @@ def generate_portfolio_report(
                         if fn and (res_dir / fn).exists():
                             ready_here += 1
                             total_ready += 1
+                            ext = Path(fn).suffix.lower()
+                            if ext in (".mp4", ".mov"):
+                                total_video += 1
+                            elif ext == ".png":
+                                total_isolated += 1
+                            else:
+                                total_scene += 1
                             categories[str(row.get("Category", "8"))] += 1
                             kws = [k.strip() for k in str(row.get("Keywords", "")).split(",") if k.strip()]
                             if kws:
@@ -150,6 +160,7 @@ def generate_portfolio_report(
         "pending_upload": max(0, total_ready - total_uploaded),
         "isolated_png": total_isolated,
         "scene_jpeg": total_scene,
+        "video_mp4": total_video,
         "total_rejected": total_rejected,
         "rejected_breakdown": {
             "ai_qa": rejected_ai,
@@ -171,7 +182,7 @@ def generate_portfolio_report(
     log_callback("===================================================")
     log_callback(f" • Workspace          : {base_dir}")
     log_callback(f" • Batches Active     : {len(batch_rows)} (scanned {len(batches)})")
-    log_callback(f" • Production Ready   : {total_ready} assets ({total_isolated} Isolated PNG | {total_scene} Scene JPEG)")
+    log_callback(f" • Production Ready   : {total_ready} assets ({total_isolated} Isolated PNG | {total_scene} Scene JPEG | {total_video} Video MP4)")
     log_callback(f" • Upload Status      : {total_uploaded} uploaded | {summary['pending_upload']} pending")
     log_callback(f" • Rejected Total     : {total_rejected} (AI QC={rejected_ai}, Similar={rejected_similar}, Tech={rejected_tech})")
     log_callback(f" • Pipeline Pass Rate : {pass_rate}%")

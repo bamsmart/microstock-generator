@@ -58,6 +58,21 @@ THEMATIC_EXPANSIONS = {
     "esg": ["sustainability", "esg", "renewable energy", "solar panel", "green energy", "wind turbine", "eco friendly", "climate", "clean tech", "environment", "carbon neutral", "future", "nature"],
     "spa": ["spa", "wellness", "aromatherapy", "essential oil", "eucalyptus", "relaxation", "skincare", "organic", "botanical", "self care", "zen", "linen", "calm", "natural"],
     "abstract": ["abstract", "glassmorphism", "translucent", "gradient", "wave", "ribbon", "futuristic", "technology", "corporate", "hero banner", "presentation", "minimalist", "clean", "backdrop"],
+    "lantern": ["lantern", "fanoos", "lunar new year", "ramadan", "eid", "festive", "candlelight", "warm glow", "celebration", "tradition", "hanging", "night", "bokeh"],
+    "lunar": ["lunar new year", "chinese new year", "red lantern", "gold coin", "prosperity", "festive", "celebration", "oriental", "crimson", "heritage", "holiday"],
+    "sparks": ["sparks", "embers", "gold sparks", "particles", "vfx", "overlay", "black background", "screen blend", "glowing", "slow motion", "confetti", "fire"],
+    "smoke": ["smoke", "vapor", "wisps", "fog", "mist", "overlay", "black background", "screen blend", "laminar", "ethereal", "slow motion", "atmospheric"],
+    "bokeh": ["bokeh", "light leak", "ambient", "warm glow", "golden", "defocused", "shimmer", "wedding", "celebration", "motion background", "particles"],
+    "cybersecurity": ["cybersecurity", "digital network", "data stream", "nodes", "nexus", "futuristic", "technology", "corporate", "blue", "cyan", "cloud", "server"],
+    "aerial": ["aerial", "drone", "flyover", "clouds", "mountains", "nordic", "snow", "landscape", "scenic", "horizon", "tranquil", "nature"],
+    "drone": ["drone", "aerial", "flyover", "cinematic", "panoramic", "landscape", "clouds", "nature", "scenic", "elevation", "travel"],
+    "silk": ["silk", "satin", "fabric", "waves", "flowing", "smooth", "corporate", "navy blue", "luxury", "motion background", "minimalist", "seamless"],
+    "liquid": ["liquid metal", "fluid", "waves", "chrome", "champagne gold", "molten", "smooth", "glossy", "motion background", "luxury", "abstract"],
+    "overlay": ["overlay", "vfx", "black background", "screen blend", "add blend", "compositing", "effect", "particles", "video editing", "slow motion"],
+    "vertical": ["vertical", "reels", "shorts", "mobile", "portrait orientation", "social media", "story", "b-roll", "aesthetic", "cozy"],
+    "fire": ["fire", "flames", "embers", "burn", "slow motion", "orange", "warm", "vfx", "overlay", "black background", "heat"],
+    "snow": ["snow", "snowflakes", "falling snow", "winter", "cold", "frost", "holiday", "overlay", "black background", "slow motion"],
+    "petal": ["petals", "rose petals", "blossom", "falling", "valentine", "spring", "romantic", "slow motion", "pastel", "botanical", "wedding"],
 }
 
 
@@ -98,9 +113,14 @@ class LocalMetadataEngine:
             clean_words = ["Stock", "Asset"]
 
         # Append natural stock descriptor if space permits
-        descriptor = "Graphic" if asset_type == "isolated" else "Scene"
+        if asset_type == "video":
+            descriptor = "Motion Background" if any(w in theme_hint.lower() for w in ("bg", "background", "silk", "bokeh", "nexus", "loop", "wave")) else "Footage"
+            existing_end = ("footage", "background", "overlay", "loop", "clip", "video", "b-roll", "scene")
+        else:
+            descriptor = "Graphic" if asset_type == "isolated" else "Scene"
+            existing_end = ("illustration", "graphic", "photo", "background", "design", "clipart")
         if len(" ".join(clean_words)) + len(descriptor) + 1 <= max_chars:
-            if clean_words[-1].lower() not in ("illustration", "graphic", "photo", "background", "design", "clipart"):
+            if clean_words[-1].lower() not in existing_end:
                 clean_words.append(descriptor)
 
         title = " ".join(clean_words)
@@ -130,6 +150,8 @@ class LocalMetadataEngine:
         # 3. Add asset type specific stock tags
         if asset_type == "isolated":
             type_tags = ["isolated", "white background", "clipart", "sticker", "design element", "graphic", "illustration", "cut out", "print", "card", "decal", "png"]
+        elif asset_type == "video":
+            type_tags = ["motion background", "footage", "b-roll", "slow motion", "video", "seamless", "copy space", "commercial", "clean", "presentation", "editing", "loop"]
         else:
             type_tags = ["photograph", "background", "wallpaper", "copy space", "commercial", "high resolution", "composition", "ambient", "texture"]
 
@@ -138,7 +160,10 @@ class LocalMetadataEngine:
                 keywords.append(tag)
 
         # 4. Fill common high-traffic stock utility keywords if below 30
-        generic_fillers = ["design", "art", "creative", "concept", "decorative", "modern", "template", "style", "beautiful", "visual", "backdrop", "element", "layout"]
+        if asset_type == "video":
+            generic_fillers = ["corporate", "backdrop", "smooth", "modern", "minimalist", "ambient", "cinematic", "digital", "marketing", "template", "intro", "promo"]
+        else:
+            generic_fillers = ["design", "art", "creative", "concept", "decorative", "modern", "template", "style", "beautiful", "visual", "backdrop", "element", "layout"]
         for f in generic_fillers:
             if len(keywords) >= max_count:
                 break

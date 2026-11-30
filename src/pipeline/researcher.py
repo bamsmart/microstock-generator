@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .compliance import FORBIDDEN_KEYWORDS, lint_commercial_prompt, sanitize_filename
+from .compliance import FORBIDDEN_KEYWORDS, lint_commercial_prompt, lint_video_prompt, sanitize_filename
 from .llm_router import FreeTierLLMRouter, build_ssl_context
 from .prompt_history import PromptHistory
 from .prompt_library import (
@@ -28,6 +28,12 @@ from .prompt_library import (
     assess_isolation_risk,
     daily_niche_rotation,
     generate_offline_candidates,
+)
+from .video_prompt_library import (
+    VIDEO_CATEGORIES,
+    VIDEO_NEGATIVE_HINTS,
+    daily_video_niche_rotation,
+    generate_offline_video_candidates,
 )
 
 # Monthly buyer-demand calendar (indexed by TARGET month, i.e., 3-4 months ahead of today)
@@ -532,6 +538,365 @@ class HighDemandResearcher:
                     "----------------------------------------------------------------------",
                     "",
                 ])
+
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+    def run_video_research(
+        self,
+        output_dir: Path,
+        count: int = 10,
+        niche_focus: Optional[str] = None,
+        video_category: str = "all",
+        horizon_days_min: int = 60,
+        horizon_days_max: int = 120,
+        history_retention_days: int = 120,
+        today: Optional[date] = None,
+        log_callback=print,
+    ) -> Dict[str, Any]:
+        """
+        Execute Step 1 Google Flow (Veo) Video Research and export copy-paste ready
+        video prompt packs (.txt & .json) with H-60..H-120 seasonal demand targeting
+        and 120-day anti-repeat memory.
+        """
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        ref_today = today or date.today()
+        cat_filter = (video_category or "all").strip().lower()
+        if cat_filter not in VIDEO_CATEGORIES:
+            cat_filter = "all"
+
+        history = PromptHistory(
+            output_dir / "video_prompt_history.json",
+            retention_days=history_retention_days,
+        )
+
+        window_label, seasonal_themes = get_upcoming_seasonal_themes(
+            today=ref_today,
+            min_days=horizon_days_min,
+            max_days=horizon_days_max,
+        )
+        target_months = get_upcoming_target_months(
+            today=ref_today,
+            min_days=horizon_days_min,
+            max_days=horizon_days_max,
+        )
+        rotating_niches = daily_video_niche_rotation(today=ref_today, n=3)
+        recent_avoid = history.recent_subjects(limit=60)
+
+        log_callback(
+            f"📅 Target Video Buyer Window (H-{horizon_days_min} to H-{horizon_days_max}): {window_label}"
+        )
+        for st in seasonal_themes:
+            log_callback(f"   • {st['theme']} ({st['category']})")
+        log_callback(f"🎬 Video Category Focus      : {cat_filter}")
+        log_callback(f"🔄 Today's Video Verticals   : {', '.join(rotating_niches)}")
+        log_callback(
+            f"🛡️  Video Anti-Repeat Memory  : {len(history.entries)} subject(s) tracked (last {history_retention_days} days)"
+        )
+
+        log_callback("\n🌐 Fetching live Google Trends RSS signals (free)...")
+        live_trends = fetch_google_trends_rss(geo="US", max_items=10)
+        if live_trends:
+            log_callback(f"   ✅ Fetched {len(live_trends)} live trend signals: {', '.join(live_trends[:5])}...")
+        else:
+            log_callback("   ℹ️ Live RSS unavailable/offline — using H-60..H-120 seasonal + video evergreen signals.")
+
+        video_prompts: List[Dict[str, str]] = []
+        session_entries: List[Dict[str, Any]] = []
+        provider_used = "offline_video_library"
+
+        if self.llm.available_text_providers():
+            log_callback(
+                f"\n🤖 Synthesizing {count} Google Flow (Veo) commercial video prompts via Free-Tier LLM "
+                f"({', '.join(self.llm.available_text_providers())})..."
+            )
+            cat_guide = ", ".join(f"{k} ({v['aspect_ratio']})" for k, v in VIDEO_CATEGORIES.items())
+            system_prompt = (
+                "You are a Top-1% Adobe Stock Video Creative Director & Google Flow (Veo) Prompt Engineer. "
+                "Generate commercial-grade, high-demand B-roll, motion background, VFX overlay, product podium, "
+                "and seasonal video prompts designed to pass Adobe Stock Video moderation (35% royalty) on the first try.\n"
+                "MANDATORY ADOBE STOCK & GOOGLE FLOW RULES:\n"
+                "1. ZERO IP/LEGAL/RELEASE RISK: Never mention brands, logos, trademarks, protected landmarks, "
+                "living/deceased artists ('in the style of ...'), recognizable human faces, or complex crowds.\n"
+                "2. FUNCTIONAL COMMERCIAL UTILITY (NO WEIRD/CHAOTIC AI CLIPS): Buyers want clean, calm, usable "
+                "footage: locked-off tripod, ultra-slow dolly, steady pan, or smooth aerial forward glide.\n"
+                "   NEVER use whip pan, handheld shake, fast cuts, montage, or rapid zoom.\n"
+                "3. 5TH-SECOND THUMBNAIL STABILITY: Keep motion continuous and visually clear across the entire 8s clip "
+                "so the automatic t=5.0s thumbnail frame is sharp and free of morphing.\n"
+                "4. ZERO TEXT / AUDIO / BUZZWORDS: Never include '8k', '4k', 'hd', 'photorealistic', 'unreal engine', "
+                "'octane render', 'masterpiece'. Always include 'no text, no logos, no watermarks'.\n"
+                f"5. CATEGORIES ({cat_guide}):\n"
+                "   - vfx_overlay: MUST state 'isolated on a solid pure black background (#000000)' for Screen/Add blend.\n"
+                "   - podium_video: Empty marble/travertine/oak podium with moving sunlight/leaf shadows and empty center copy space.\n"
+                "   - vertical_broll: Aspect ratio '9:16' vertical framing for Reels/TikTok/Shorts.\n"
+                "Respond ONLY in valid JSON with key 'prompts':\n"
+                '{"prompts": [{"video_category": "motion_bg"|"vfx_overlay"|"seasonal_video"|"podium_video"|"macro_aerial"|"vertical_broll", '
+                '"aspect_ratio": "16:9"|"9:16", "subject": "concise 3-6 word subject", "theme": "...", "buyer": "...", '
+                '"camera_motion": "...", "blend_mode": "Normal"|"Screen / Add", '
+                '"folder_slug": "short_snake_case", "filename_slug": "specific_video_01", "prompt": "..."}]}'
+            )
+
+            seasonal_summary = "; ".join(f"{t['theme']} ({t['buyer']})" for t in seasonal_themes)
+            trend_summary = ", ".join(live_trends) if live_trends else "N/A"
+            niche_line = f"Primary Niche Focus requested by user: {niche_focus}\n" if niche_focus else ""
+            cat_line = (
+                f"Strictly generate prompts ONLY in video_category='{cat_filter}'."
+                if cat_filter != "all"
+                else "Distribute prompts across high-demand categories: motion_bg, vfx_overlay, seasonal_video, podium_video, macro_aerial, vertical_broll."
+            )
+            avoid_line = (
+                "DO NOT REPEAT or closely resemble ANY of these previously generated subjects:\n"
+                + "; ".join(recent_avoid)
+                + "\n"
+                if recent_avoid
+                else ""
+            )
+
+            user_prompt = (
+                f"Target commercial buyer window (H-{horizon_days_min} to H-{horizon_days_max}): {window_label}\n"
+                f"Upcoming high-demand seasonal themes: {seasonal_summary}\n"
+                f"Today's rotating video verticals: {', '.join(rotating_niches)}\n"
+                f"Current public trend signals: {trend_summary}\n"
+                f"{niche_line}"
+                f"{cat_line}\n"
+                f"{avoid_line}"
+                f"Generate exactly {count} distinct, never-repeated Google Flow (Veo) commercial video prompts."
+            )
+
+            data, provider_used = self.llm.generate_json_text(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                log_callback=log_callback,
+            )
+            if data and isinstance(data.get("prompts"), list) and len(data["prompts"]) > 0:
+                for idx, item in enumerate(data["prompts"], start=1):
+                    if len(video_prompts) >= count:
+                        break
+                    if not isinstance(item, dict) or not item.get("prompt"):
+                        continue
+
+                    vcat = str(item.get("video_category", "motion_bg")).strip().lower()
+                    if vcat not in VIDEO_CATEGORIES:
+                        vcat = cat_filter if cat_filter != "all" else "motion_bg"
+                    if cat_filter != "all" and vcat != cat_filter:
+                        vcat = cat_filter
+
+                    raw_prompt = str(item["prompt"]).strip()
+                    subject = str(item.get("subject") or item.get("theme") or "commercial motion clip").strip()
+                    theme = str(item.get("theme") or subject.title()).strip()
+
+                    if history.is_duplicate(subject, theme, raw_prompt, f"video:{vcat}", extra_pool=session_entries):
+                        log_callback(f"   ⏭️  Skipped repeat video prompt '{subject}' (already in {history_retention_days}d history)")
+                        continue
+
+                    cat_meta = VIDEO_CATEGORIES[vcat]
+                    aspect_ratio = "9:16" if vcat == "vertical_broll" else str(item.get("aspect_ratio") or cat_meta["aspect_ratio"])
+                    if aspect_ratio not in ("16:9", "9:16"):
+                        aspect_ratio = cat_meta["aspect_ratio"]
+
+                    folder_slug = str(item.get("folder_slug", "flow_videos")).strip().lower().replace(" ", "_")[:24]
+                    raw_fn_slug = str(item.get("filename_slug", "")).strip() or f"{folder_slug}_{idx:02d}"
+                    suggested_filename = sanitize_filename(raw_fn_slug, ext=".mp4", max_len=30)
+                    cleaned_prompt, _ = lint_video_prompt(raw_prompt, video_category=vcat)
+
+                    video_prompts.append({
+                        "asset_type": "video",
+                        "video_category": vcat,
+                        "category_label": cat_meta["label"],
+                        "aspect_ratio": aspect_ratio,
+                        "blend_mode": str(item.get("blend_mode") or cat_meta["blend_mode"]).strip(),
+                        "recommended_duration": cat_meta["target_duration"],
+                        "camera_motion": str(item.get("camera_motion") or "Slow smooth steady motion").strip(),
+                        "subject": subject,
+                        "theme": theme,
+                        "buyer": str(item.get("buyer", "Commercial agencies, editors & corporate teams")).strip(),
+                        "folder_slug": folder_slug,
+                        "suggested_filename": suggested_filename,
+                        "prompt": cleaned_prompt,
+                        "negative_prompt": VIDEO_NEGATIVE_HINTS.get(vcat, VIDEO_NEGATIVE_HINTS["motion_bg"]),
+                    })
+                    session_entries.append(history.make_entry(subject, theme, raw_prompt, f"video:{vcat}"))
+
+                log_callback(
+                    f"   ✅ Accepted {len(video_prompts)} unique Flow video prompt(s) via Free-Tier provider: {provider_used}"
+                )
+
+        # Top up remaining slots (or full offline mode)
+        needed = count - len(video_prompts)
+        if needed > 0:
+            if not video_prompts:
+                provider_used = "offline_video_library"
+                log_callback(
+                    "\nℹ️ Using curated H-60..H-120 Google Flow Video Library + 120-Day Anti-Repeat Engine (Rp 0)..."
+                )
+            else:
+                log_callback(f"\nℹ️ Topping up {needed} remaining video slot(s) from Flow commercial library...")
+
+            rotation_seed = ref_today.toordinal()
+            candidates = generate_offline_video_candidates(
+                video_category=cat_filter,
+                target_months=target_months,
+                rotation_seed=rotation_seed,
+            )
+            if niche_focus:
+                nf = niche_focus.lower()
+                matched = [
+                    c for c in candidates
+                    if nf in c["subject"].lower() or nf in c["theme"].lower() or nf in c["buyer"].lower()
+                ]
+                others = [c for c in candidates if c not in matched]
+                candidates = matched + others
+
+            for cand in candidates:
+                if len(video_prompts) >= count:
+                    break
+                vcat = cand["video_category"]
+                if history.is_duplicate(
+                    cand["subject"],
+                    cand["theme"],
+                    cand["prompt"],
+                    f"video:{vcat}",
+                    variant_key=cand["variant_key"],
+                    extra_pool=session_entries,
+                ):
+                    continue
+                idx_num = len(video_prompts) + 1
+                cleaned_prompt, _ = lint_video_prompt(cand["prompt"], video_category=vcat)
+                video_prompts.append({
+                    "asset_type": "video",
+                    "video_category": vcat,
+                    "category_label": cand["category_label"],
+                    "aspect_ratio": cand["aspect_ratio"],
+                    "blend_mode": cand["blend_mode"],
+                    "recommended_duration": cand["recommended_duration"],
+                    "camera_motion": cand["camera_motion"],
+                    "subject": cand["subject"],
+                    "theme": cand["theme"],
+                    "buyer": cand["buyer"],
+                    "folder_slug": cand["folder_slug"],
+                    "suggested_filename": sanitize_filename(
+                        f"{cand['folder_slug']}_{idx_num:02d}", ext=".mp4", max_len=30
+                    ),
+                    "prompt": cleaned_prompt,
+                    "negative_prompt": VIDEO_NEGATIVE_HINTS.get(vcat, VIDEO_NEGATIVE_HINTS["motion_bg"]),
+                })
+                session_entries.append(
+                    history.make_entry(
+                        cand["subject"],
+                        cand["theme"],
+                        cand["prompt"],
+                        f"video:{vcat}",
+                        variant_key=cand["variant_key"],
+                    )
+                )
+
+        for hist_entry in session_entries:
+            history.add(hist_entry)
+        history.save()
+
+        ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        txt_path = output_dir / f"prompts_video_{ts}.txt"
+        json_path = output_dir / f"prompts_video_{ts}.json"
+
+        self._write_video_copy_paste_txt(
+            txt_path=txt_path,
+            prompts=video_prompts,
+            window_label=window_label,
+            horizon_min=horizon_days_min,
+            horizon_max=horizon_days_max,
+            history_count=len(history.entries),
+            retention_days=history_retention_days,
+            provider=provider_used,
+            niche_focus=niche_focus,
+            video_category=cat_filter,
+        )
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "generated_at": datetime.now().isoformat(),
+                    "mode": "video",
+                    "video_category": cat_filter,
+                    "target_window": window_label,
+                    "horizon_days": [horizon_days_min, horizon_days_max],
+                    "provider": provider_used,
+                    "niche_focus": niche_focus,
+                    "history_count": len(history.entries),
+                    "prompts": video_prompts,
+                },
+                f,
+                indent=2,
+                ensure_ascii=False,
+            )
+
+        log_callback(f"\n🎬 Flow Video Prompt Pack saved to : {txt_path}")
+        log_callback(f"📦 Structured JSON backup saved to : {json_path}")
+        log_callback(f"🛡️  Video Anti-Repeat History      : {history.path} ({len(history.entries)} tracked)")
+
+        return {
+            "count": len(video_prompts),
+            "provider": provider_used,
+            "target_window": window_label,
+            "txt_path": txt_path,
+            "json_path": json_path,
+            "history_path": history.path,
+            "history_count": len(history.entries),
+            "prompts": video_prompts,
+        }
+
+    @staticmethod
+    def _write_video_copy_paste_txt(
+        txt_path: Path,
+        prompts: List[Dict[str, str]],
+        window_label: str,
+        horizon_min: int,
+        horizon_max: int,
+        history_count: int,
+        retention_days: int,
+        provider: str,
+        niche_focus: Optional[str],
+        video_category: str,
+    ):
+        lines = [
+            "======================================================================",
+            " GOOGLE FLOW (VEO) COMMERCIAL MICROSTOCK VIDEO PROMPT PACK",
+            " Target: Adobe Stock Video (35% Royalty) | Zero Audio | 1080p/4K",
+            f" Generated     : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f" Buyer Window  : {window_label} (H-{horizon_min} to H-{horizon_max} | 60-120 Days Ahead)",
+            f" Category      : {video_category}",
+            f" Anti-Repeat   : {history_count} unique video subjects tracked ({retention_days}-day rolling memory)",
+            f" Engine        : {provider}",
+            f" Niche Focus   : {niche_focus or 'Auto (Seasonal H-60..H-120 + Video Evergreen Rotation)'}",
+            "======================================================================",
+            "",
+            "GOOGLE FLOW (VEO) WORKFLOW & ADOBE STOCK CHECKLIST:",
+            " 1. Paste PROMPT below into Google Flow (Veo).",
+            " 2. Set Aspect Ratio (16:9 Horizontal or 9:16 Vertical) and base Duration 8s (min 5s).",
+            " 3. IMPORTANT: Upscale 720p results inside Flow to 1080p or 4K before downloading!",
+            " 4. Drop downloaded .mp4 files into: ~/Desktop/microstock_generator/<folder_slug>/raw/",
+            " 5. Run Step 2 (Step2_Process_And_Metadata.command) to:",
+            "    - Strip Veo native audio (-an), normalize H.264 yuv420p & conform FPS (24/25/30/60)",
+            "    - Extract & Vision-audit the t=5.0s Adobe Stock thumbnail frame",
+            "    - Auto-rename .mp4 + generate adobe_stock_metadata.csv & qa_contact_sheet.jpg",
+            " 6. Upload result/*.mp4 + CSV and check 'Created using generative AI tools'.",
+            "",
+        ]
+
+        for i, p in enumerate(prompts, start=1):
+            lines.extend([
+                f"[{i:02d}] {p['theme']}  [{p.get('video_category', 'motion_bg').upper()}]",
+                f"Subject         : {p.get('subject', p['theme'])}",
+                f"Target Buyer    : {p['buyer']}",
+                f"Flow Settings   : Aspect={p['aspect_ratio']} | Duration={p.get('recommended_duration', '8s')} | Camera={p.get('camera_motion', 'Steady')}",
+                f"Blend / Utility : {p.get('blend_mode', 'Normal')}",
+                f"Batch Folder    : {p['folder_slug']}/raw/",
+                f"Suggested File  : {p.get('suggested_filename', '')}  (<= 30 chars, Adobe Stock ready)",
+                "PROMPT (COPY TO GOOGLE FLOW):",
+                p["prompt"],
+                f"AVOID / EXCLUDE : {p.get('negative_prompt', VIDEO_NEGATIVE_HINTS['motion_bg'])}",
+                "----------------------------------------------------------------------",
+                "",
+            ])
 
         with open(txt_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))

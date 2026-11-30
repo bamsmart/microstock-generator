@@ -129,3 +129,114 @@ def generate_qa_contact_sheet(
     target_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(target_path, format="JPEG", quality=92, optimize=True)
     return target_path
+
+
+def generate_video_qa_contact_sheet(
+    video_items: List[Dict[str, Any]],
+    output_path: Path,
+    frame_width: int = 320,
+) -> Optional[Path]:
+    """
+    Build a dark-background (#181818) Video QA Contact Sheet showing Start,
+    highlighted 5.0s Adobe Stock Thumbnail, and End frames for every finished clip.
+    Each item dict expects:
+      - filename: str
+      - start_path, thumb_5s_path, end_path: Path
+      - stats: Dict (width, height, resolution_label, fps, duration_sec, has_audio, file_size_mb, blur_effect)
+      - warnings: List[str] (optional)
+    """
+    if not video_items:
+        return None
+
+    frame_h = int(round(frame_width * 9 / 16))
+    pad = 16
+    inner_gap = 10
+    caption_h = 46
+    top_header_h = 44
+
+    row_w = 3 * frame_width + 2 * inner_gap
+    row_h = frame_h + caption_h + 22
+    canvas_w = pad * 2 + row_w
+    canvas_h = top_header_h + pad + len(video_items) * (row_h + pad)
+
+    sheet = Image.new("RGB", (canvas_w, canvas_h), (18, 18, 18))
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default()
+
+    draw.text(
+        (pad, 14),
+        f"ADOBE STOCK VIDEO QA SHEET ({len(video_items)} clips) | Verify 5s Thumbnail, Zero Audio & Motion Continuity",
+        fill=(225, 225, 225),
+        font=font,
+    )
+
+    for r_idx, item in enumerate(video_items):
+        x_row = pad
+        y_row = top_header_h + pad + r_idx * (row_h + pad)
+        stats = item.get("stats", {})
+        warnings = item.get("warnings", [])
+        border_col = (240, 175, 50) if warnings else (60, 185, 110)
+
+        draw.rectangle(
+            [x_row - 2, y_row - 2, x_row + row_w + 2, y_row + row_h],
+            fill=(24, 24, 26),
+            outline=border_col,
+            width=2,
+        )
+
+        frame_specs = [
+            ("START", item.get("start_path"), False),
+            ("5s THUMBNAIL (ADOBE)", item.get("thumb_5s_path"), True),
+            ("END", item.get("end_path"), False),
+        ]
+        for f_idx, (lbl, fpath, is_thumb) in enumerate(frame_specs):
+            fx = x_row + f_idx * (frame_width + inner_gap)
+            fy = y_row + 20
+            draw.text(
+                (fx + 4, y_row + 4),
+                lbl,
+                fill=(245, 215, 100) if is_thumb else (190, 195, 205),
+                font=font,
+            )
+            box_bg = Image.new("RGB", (frame_width, frame_h), (12, 12, 14))
+            try:
+                if fpath and Path(fpath).exists():
+                    with Image.open(fpath) as raw:
+                        im = ImageOps.exif_transpose(raw).convert("RGB")
+                        im.thumbnail((frame_width - 4, frame_h - 4), Image.Resampling.LANCZOS)
+                        px = (frame_width - im.width) // 2
+                        py = (frame_h - im.height) // 2
+                        box_bg.paste(im, (px, py))
+            except Exception:
+                pass
+            sheet.paste(box_bg, (fx, fy))
+            if is_thumb:
+                draw.rectangle([fx - 1, fy - 1, fx + frame_width, fy + frame_h], outline=(245, 200, 65), width=2)
+
+        cap_y = y_row + 20 + frame_h
+        draw.rectangle([x_row, cap_y, x_row + row_w, y_row + row_h - 1], fill=(30, 30, 34))
+
+        fname = str(item.get("filename", "video.mp4"))
+        status_label = "WARN" if warnings else "OK"
+        res_str = stats.get("resolution", "?")
+        res_lbl = stats.get("resolution_label", "")
+        fps = stats.get("fps", "?")
+        dur = stats.get("duration_sec", "?")
+        mb = stats.get("file_size_mb", "?")
+        audio_lbl = "AUDIO!" if stats.get("has_audio") is True else "NO AUDIO"
+        blur = stats.get("blur_effect")
+
+        line1 = f"{fname[:30]} [{status_label}]  |  {res_str} ({res_lbl})  |  {fps} fps  |  {dur}s  |  {audio_lbl}  |  {mb} MB"
+        if blur is not None:
+            line1 += f"  |  5s blur={blur}"
+        line2 = (
+            f"Note: {warnings[0][:110]}"
+            if warnings
+            else "Ready for Adobe Stock Video (check 'Created using generative AI tools' on upload)"
+        )
+        draw.text((x_row + 8, cap_y + 6), line1, fill=(240, 240, 240), font=font)
+        draw.text((x_row + 8, cap_y + 24), line2, fill=(235, 195, 110) if warnings else (150, 205, 165), font=font)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(output_path, format="JPEG", quality=92, optimize=True)
+    return output_path

@@ -5,7 +5,7 @@ Cross-Platform with intelligent defaults.
 
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from dataclasses import dataclass, field
 
 try:
@@ -137,6 +137,31 @@ class PipelineConfig:
     sftp_host: str = "sftp.contributor.adobestock.com"
     sftp_port: int = 22
     sftp_max_retries: int = 3
+
+    # Video Pipeline (Google Flow / Veo -> Adobe Stock 35% Royalty)
+    ffmpeg_bin: Optional[Path] = None
+    ffprobe_bin: Optional[Path] = None
+    video_min_duration_sec: float = 5.0
+    video_max_duration_sec: float = 60.0
+    video_allowed_fps: List[float] = field(default_factory=lambda: [24.0, 25.0, 30.0, 50.0, 60.0])
+    video_min_height_px: int = 1080
+    video_allowed_resolutions: List[str] = field(
+        default_factory=lambda: [
+            "1920x1080", "2048x1080", "3840x2160", "4096x2160", "4096x2304",
+            "1080x1920", "2160x3840", "2160x4096", "2304x4096",
+        ]
+    )
+    video_max_file_size_mb: float = 3900.0
+    video_strip_audio: bool = True
+    video_codec: str = "libx264"
+    video_pixel_format: str = "yuv420p"
+    video_crf: int = 18
+    video_preset: str = "medium"
+    video_conform_nonstandard_fps: bool = True
+    video_thumbnail_check_sec: float = 5.0
+    default_video_prompt_count: int = 10
+    video_horizon_min_days: int = 60
+    video_horizon_max_days: int = 120
 
     # Raw config dictionary
     raw: Dict[str, Any] = field(default_factory=dict)
@@ -282,5 +307,31 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.sftp_host = sftp_cfg.get("sftp_host", cfg.sftp_host)
     cfg.sftp_port = int(sftp_cfg.get("sftp_port", cfg.sftp_port))
     cfg.sftp_max_retries = int(sftp_cfg.get("max_retries", cfg.sftp_max_retries))
+
+    vid_cfg = data.get("video", {})
+    if "ffmpeg_bin" in vid_cfg and vid_cfg["ffmpeg_bin"]:
+        cfg.ffmpeg_bin = _resolve_path(vid_cfg["ffmpeg_bin"])
+    if "ffprobe_bin" in vid_cfg and vid_cfg["ffprobe_bin"]:
+        cfg.ffprobe_bin = _resolve_path(vid_cfg["ffprobe_bin"])
+    cfg.video_min_duration_sec = float(vid_cfg.get("min_duration_sec", cfg.video_min_duration_sec))
+    cfg.video_max_duration_sec = float(vid_cfg.get("max_duration_sec", cfg.video_max_duration_sec))
+    if "allowed_fps" in vid_cfg and isinstance(vid_cfg["allowed_fps"], list) and vid_cfg["allowed_fps"]:
+        cfg.video_allowed_fps = [float(x) for x in vid_cfg["allowed_fps"]]
+    cfg.video_min_height_px = int(vid_cfg.get("min_height_px", cfg.video_min_height_px))
+    if "allowed_resolutions" in vid_cfg and isinstance(vid_cfg["allowed_resolutions"], list) and vid_cfg["allowed_resolutions"]:
+        cfg.video_allowed_resolutions = [str(x).strip() for x in vid_cfg["allowed_resolutions"]]
+    cfg.video_max_file_size_mb = float(vid_cfg.get("max_file_size_mb", cfg.video_max_file_size_mb))
+    cfg.video_strip_audio = bool(vid_cfg.get("strip_audio", cfg.video_strip_audio))
+    cfg.video_codec = str(vid_cfg.get("codec", cfg.video_codec))
+    cfg.video_pixel_format = str(vid_cfg.get("pixel_format", cfg.video_pixel_format))
+    cfg.video_crf = int(vid_cfg.get("crf", cfg.video_crf))
+    cfg.video_preset = str(vid_cfg.get("preset", cfg.video_preset))
+    cfg.video_conform_nonstandard_fps = bool(
+        vid_cfg.get("conform_nonstandard_fps", cfg.video_conform_nonstandard_fps)
+    )
+    cfg.video_thumbnail_check_sec = float(vid_cfg.get("thumbnail_check_sec", cfg.video_thumbnail_check_sec))
+    cfg.default_video_prompt_count = int(vid_cfg.get("default_prompt_count", cfg.default_video_prompt_count))
+    cfg.video_horizon_min_days = int(vid_cfg.get("horizon_min_days", cfg.video_horizon_min_days))
+    cfg.video_horizon_max_days = int(vid_cfg.get("horizon_max_days", cfg.video_horizon_max_days))
 
     return cfg

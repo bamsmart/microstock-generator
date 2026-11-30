@@ -18,6 +18,7 @@ _GENERIC_ASSET_NOISE = frozenset({
     "high", "resolution", "editorial", "concept", "design", "style", "texture",
     "gemini", "generated", "download", "chatgpt", "dalle", "midjourney", "firefly",
     "whisk", "imagen", "flux", "ideogram", "untitled", "export", "final", "img",
+    "veo", "flow", "video", "clip", "footage", "mp4", "mov", "screen", "recording",
 })
 
 
@@ -99,9 +100,17 @@ def match_prompt_filename_stem(
     best_overlap: int = 0
     best_folder_match: bool = False
 
+    is_video_asset = asset_type.strip().lower() == "video"
+
     for entry in prompt_entries:
         sugg_name = str(entry.get("suggested_filename", "")).strip()
         if not sugg_name:
+            continue
+        entry_is_video = (
+            str(entry.get("asset_type", "")).strip().lower() == "video"
+            or Path(sugg_name).suffix.lower() in (".mp4", ".mov")
+        )
+        if is_video_asset != entry_is_video:
             continue
         stem = Path(sugg_name).stem.strip()
         if not stem:

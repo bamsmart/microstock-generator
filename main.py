@@ -15,7 +15,7 @@
 import argparse
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 # Ensure UTF-8 output on Windows / multi-platform terminals
 if hasattr(sys.stdout, "reconfigure"):
@@ -51,6 +51,8 @@ def print_banner(log_fn=print):
 
 
 VALID_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
+ALL_RAW_EXTENSIONS = VALID_EXTENSIONS | VIDEO_EXTENSIONS
 
 
 def get_available_input_folders(base_dir: Path):
@@ -110,6 +112,9 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             "Step5_Upload_SFTP.command",
             "Step5_Upload_SFTP.bat",
             "Step5_Upload_SFTP.sh",
+            "Step1b_Research_Video_Prompts.command",
+            "Step1b_Research_Video_Prompts.bat",
+            "Step1b_Research_Video_Prompts.sh",
         )
         for old_name in legacy_names:
             old_path = base_dir / old_name
@@ -138,7 +143,7 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             launchers = [
                 (
                     base_dir / "Step1_Research_Prompts.bat",
-                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --research --count 12 %*\n',
+                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --research-all %*\n',
                     False,
                 ),
                 (
@@ -156,7 +161,7 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             launchers = [
                 (
                     base_dir / "Step1_Research_Prompts.sh",
-                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research --count 12 "$@"\n',
+                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research-all "$@"\n',
                     True,
                 ),
                 (
@@ -231,6 +236,108 @@ def run_research_step(config, count: int, niche: Optional[str] = None):
     return result
 
 
+def run_video_research_step(
+    config,
+    count: int,
+    niche: Optional[str] = None,
+    video_category: str = "all",
+):
+    run_logger = RunLogger(config.logs_dir, run_name="research_video")
+    print_banner(run_logger.log)
+
+    ensure_desktop_launchers(config.base_dir, PROJECT_ROOT)
+    prompts_dir = resolve_prompts_dir(config)
+
+    router = FreeTierLLMRouter(
+        gemini_model=config.gemini_text_model,
+        groq_model=config.groq_model,
+        mistral_model=config.mistral_model,
+        openrouter_text_model=config.openrouter_text_model,
+        openrouter_vision_model=config.openrouter_vision_model,
+        min_delay_sec=config.free_tier_delay_sec,
+    )
+    researcher = HighDemandResearcher(llm_router=router)
+    result = researcher.run_video_research(
+        output_dir=prompts_dir,
+        count=count,
+        niche_focus=niche,
+        video_category=video_category,
+        horizon_days_min=config.video_horizon_min_days,
+        horizon_days_max=config.video_horizon_max_days,
+        history_retention_days=config.research_history_days,
+        log_callback=run_logger.log,
+    )
+
+    run_logger.write_summary([
+        f"Mode            : STEP 1B GOOGLE FLOW VIDEO RESEARCH",
+        f"Video Category  : {video_category}",
+        f"Buyer Window    : {result['target_window']}",
+        f"Provider Used   : {result['provider']}",
+        f"Prompts Created : {result['count']}",
+        f"History Tracked : {result.get('history_count', 0)} video subjects (120-day anti-repeat)",
+        f"Prompt Pack TXT : {result['txt_path']}",
+        f"Prompt Pack JSON: {result['json_path']}",
+    ])
+    return result
+
+
+def run_research_all_step(
+    config,
+    image_count: int,
+    video_count: int,
+    niche: Optional[str] = None,
+    video_category: str = "all",
+) -> Dict[str, Any]:
+    """1-Click Step 1: Generate BOTH commercial Image prompts and Google Flow Video prompts together."""
+    run_logger = RunLogger(config.logs_dir, run_name="research_all")
+    print_banner(run_logger.log)
+
+    ensure_desktop_launchers(config.base_dir, PROJECT_ROOT)
+    prompts_dir = resolve_prompts_dir(config)
+
+    router = FreeTierLLMRouter(
+        gemini_model=config.gemini_text_model,
+        groq_model=config.groq_model,
+        mistral_model=config.mistral_model,
+        openrouter_text_model=config.openrouter_text_model,
+        openrouter_vision_model=config.openrouter_vision_model,
+        min_delay_sec=config.free_tier_delay_sec,
+    )
+    researcher = HighDemandResearcher(llm_router=router)
+
+    run_logger.log("🎨 [PART 1/2] Generating Commercial Image Prompts (Scene 3:2 + Isolated 1:1)...")
+    img_res = researcher.run_research(
+        output_dir=prompts_dir,
+        count=image_count,
+        niche_focus=niche,
+        horizon_days_min=config.research_horizon_min_days,
+        horizon_days_max=config.research_horizon_max_days,
+        history_retention_days=config.research_history_days,
+        log_callback=run_logger.log,
+    )
+
+    run_logger.log("\n🎬 [PART 2/2] Generating Google Flow (Veo) Video AI Prompts (16:9 + 9:16)...")
+    vid_res = researcher.run_video_research(
+        output_dir=prompts_dir,
+        count=video_count,
+        niche_focus=niche,
+        video_category=video_category,
+        horizon_days_min=config.video_horizon_min_days,
+        horizon_days_max=config.video_horizon_max_days,
+        history_retention_days=config.research_history_days,
+        log_callback=run_logger.log,
+    )
+
+    run_logger.write_summary([
+        f"Mode              : STEP 1 UNIFIED RESEARCH (IMAGES + GOOGLE FLOW VIDEOS)",
+        f"Image Prompts     : {img_res['count']} ({img_res['provider']}) -> {img_res['txt_path']}",
+        f"Video Prompts     : {vid_res['count']} ({vid_res['provider']}) -> {vid_res['txt_path']}",
+        f"Image Window      : {img_res['target_window']}",
+        f"Video Window      : {vid_res['target_window']}",
+    ])
+    return {"image": img_res, "video": vid_res}
+
+
 def run_upload_step(config, dry_run: bool = False):
     run_logger = RunLogger(config.logs_dir, run_name="upload")
     print_banner(run_logger.log)
@@ -259,6 +366,8 @@ def run_auto_pipeline(
     coordinator: PipelineCoordinator,
     asset_type: str = "auto",
     custom_output: Optional[Path] = None,
+    skip_video: bool = False,
+    only_video: bool = False,
 ):
     log = coordinator.log
     print_banner(log)
@@ -279,18 +388,19 @@ def run_auto_pipeline(
     if cfg.bg_output_dir:
         log(f"🖼️  Cutouts Output     : {cfg.bg_output_dir}")
     log(f"🤖 Upscayl Binary     : {'OK ✅' if coordinator.upscaler.verify_binary() else 'MISSING ❌ (Skipped/Passthrough)'}")
+    log(f"🎬 FFmpeg / FFprobe   : {'OK ✅' if coordinator.video_processor.verify_ffmpeg() else 'MISSING ❌'} / {'OK ✅' if coordinator.video_processor.verify_ffprobe() else ('FFmpeg probe ✅' if coordinator.video_processor.verify_ffmpeg() else 'OpenCV fallback ⚪')}")
     log(f"🧠 Free-Tier Vision   : {', '.join(coordinator.qa_auditor.llm.available_vision_providers()) or 'OFFLINE (LocalMetadataEngine)'}")
     xmp_mode = "ExifTool (System)" if MetadataEngine.has_exiftool() else "Pure-Python XMP/EXIF ✅"
     log(f"🏷️  Metadata Embed     : {xmp_mode if cfg.embed_iptc_metadata else 'DISABLED ⚪'}")
     clip_mode = "ENABLED (OpenCLIP ViT-B-32) ✅" if (cfg.semantic_audit_enabled and SemanticAuditor.packages_installed()) else "SKIPPED/OFFLINE ⚪"
     log(f"🧬 Semantic Audit     : {clip_mode}")
-    log(f"🎨 Mode               : {asset_type.upper()}")
+    log(f"🎨 Mode               : {asset_type.upper()} | Video: {'ONLY' if only_video else ('SKIPPED' if skip_video else 'AUTO')}")
 
     try:
         if not base_dir.exists():
             base_dir.mkdir(parents=True, exist_ok=True)
             log(f"\n📁 Created new input directory at: {base_dir}")
-            log("   Please place raw images inside and re-run.")
+            log("   Please place raw images or videos inside and re-run.")
             return
     except (PermissionError, OSError):
         base_dir = PROJECT_ROOT / "input"
@@ -298,24 +408,30 @@ def run_auto_pipeline(
         cfg.base_dir = base_dir
         log(f"\n📁 Desktop directory was inaccessible. Falling back to: {base_dir}")
 
-    direct_images = [
+    direct_assets = [
         f for f in base_dir.iterdir()
-        if f.is_file() and f.suffix.lower() in VALID_EXTENSIONS and not f.name.startswith(".")
+        if f.is_file() and f.suffix.lower() in ALL_RAW_EXTENSIONS and not f.name.startswith(".")
     ]
     raw_subfolder = base_dir / "raw"
-    if not direct_images and raw_subfolder.exists():
-        direct_images = [
+    if not direct_assets and raw_subfolder.exists():
+        direct_assets = [
             f for f in raw_subfolder.iterdir()
-            if f.is_file() and f.suffix.lower() in VALID_EXTENSIONS and not f.name.startswith(".")
+            if f.is_file() and f.suffix.lower() in ALL_RAW_EXTENSIONS and not f.name.startswith(".")
         ]
 
     folders = get_available_input_folders(base_dir)
     batch_summaries: List[str] = []
 
-    if direct_images and not folders:
-        log(f"\n📦 Found {len(direct_images)} images directly in: {base_dir}")
+    if direct_assets and not folders:
+        log(f"\n📦 Found {len(direct_assets)} raw asset(s) directly in: {base_dir}")
         res_dir = custom_output or cfg.output_dir or (base_dir / "result")
-        res = coordinator.process_batch_folder(base_dir, asset_type=asset_type, custom_output_folder=res_dir)
+        res = coordinator.process_batch_folder(
+            base_dir,
+            asset_type=asset_type,
+            custom_output_folder=res_dir,
+            skip_video=skip_video,
+            only_video=only_video,
+        )
         batch_summaries.append(
             f"{res['folder']}: passed={res['passed']}, skipped={res.get('skipped', 0)}, "
             f"reconciled={res.get('reconciled', 0)}, failed={res['failed']}, ai_rejected={res.get('ai_rejected', 0)}"
@@ -327,11 +443,22 @@ def run_auto_pipeline(
         return
 
     top_result_dir = custom_output or cfg.output_dir or (base_dir / "result")
-    has_top_results = top_result_dir.exists() and bool(list(top_result_dir.glob("*.png")) + list(top_result_dir.glob("*.jpg")))
+    has_top_results = top_result_dir.exists() and bool(
+        list(top_result_dir.glob("*.png"))
+        + list(top_result_dir.glob("*.jpg"))
+        + list(top_result_dir.glob("*.mp4"))
+        + list(top_result_dir.glob("*.mov"))
+    )
 
-    if not folders and not direct_images:
+    if not folders and not direct_assets:
         if has_top_results:
-            res = coordinator.process_batch_folder(base_dir, asset_type=asset_type, custom_output_folder=top_result_dir)
+            res = coordinator.process_batch_folder(
+                base_dir,
+                asset_type=asset_type,
+                custom_output_folder=top_result_dir,
+                skip_video=skip_video,
+                only_video=only_video,
+            )
             batch_summaries.append(
                 f"{res['folder']}: passed={res['passed']}, skipped={res.get('skipped', 0)}, "
                 f"reconciled={res.get('reconciled', 0)}, failed={res['failed']}, ai_rejected={res.get('ai_rejected', 0)}"
@@ -341,8 +468,8 @@ def run_auto_pipeline(
             if coordinator.run_logger:
                 coordinator.run_logger.write_summary(batch_summaries)
             return
-        log(f"\n⚠️ No input folders or raw images found in: {base_dir}")
-        log(f"   Place raw images directly in '{base_dir}' or create batch subfolders (e.g. '{base_dir}/batch1/raw'), then re-run.")
+        log(f"\n⚠️ No input folders or raw assets found in: {base_dir}")
+        log(f"   Place raw images/videos directly in '{base_dir}' or create batch subfolders (e.g. '{base_dir}/batch1/raw'), then re-run.")
         return
 
     processed_any = False
@@ -350,16 +477,27 @@ def run_auto_pipeline(
         result_folder = (custom_output / f.name) if custom_output else ((cfg.output_dir / f.name) if cfg.output_dir else (f / "result"))
         raw_folder = f / "raw"
 
-        imgs = [x for x in f.iterdir() if x.is_file() and x.suffix.lower() in VALID_EXTENSIONS and not x.name.startswith(".")]
-        if not imgs and raw_folder.exists():
-            imgs = [x for x in raw_folder.iterdir() if x.is_file() and x.suffix.lower() in VALID_EXTENSIONS and not x.name.startswith(".")]
+        assets = [x for x in f.iterdir() if x.is_file() and x.suffix.lower() in ALL_RAW_EXTENSIONS and not x.name.startswith(".")]
+        if not assets and raw_folder.exists():
+            assets = [x for x in raw_folder.iterdir() if x.is_file() and x.suffix.lower() in ALL_RAW_EXTENSIONS and not x.name.startswith(".")]
 
-        has_existing_results = result_folder.exists() and bool(list(result_folder.glob("*.png")) + list(result_folder.glob("*.jpg")))
-        if not imgs and not has_existing_results:
-            log(f"⏭️  Skipping '{f.name}': no images found in '{f.name}/' or '{f.name}/raw/'.")
+        has_existing_results = result_folder.exists() and bool(
+            list(result_folder.glob("*.png"))
+            + list(result_folder.glob("*.jpg"))
+            + list(result_folder.glob("*.mp4"))
+            + list(result_folder.glob("*.mov"))
+        )
+        if not assets and not has_existing_results:
+            log(f"⏭️  Skipping '{f.name}': no images or videos found in '{f.name}/' or '{f.name}/raw/'.")
             continue
 
-        res = coordinator.process_batch_folder(f, asset_type=asset_type, custom_output_folder=result_folder)
+        res = coordinator.process_batch_folder(
+            f,
+            asset_type=asset_type,
+            custom_output_folder=result_folder,
+            skip_video=skip_video,
+            only_video=only_video,
+        )
         if res["passed"] > 0 or res.get("reconciled", 0) > 0:
             processed_any = True
         batch_summaries.append(
@@ -372,7 +510,7 @@ def run_auto_pipeline(
         if coordinator.run_logger:
             coordinator.run_logger.write_summary(batch_summaries)
     else:
-        log("\n✅ All folders have already been processed. No new images to process.")
+        log("\n✅ All folders have already been processed. No new assets to process.")
 
 
 def main():
@@ -385,19 +523,41 @@ def main():
     parser.add_argument(
         "--research",
         action="store_true",
-        help="Run Step 1: High-Demand Research & generate copy-paste commercial-grade prompts (.txt & .json)"
+        help="Run Step 1: High-Demand Research & generate copy-paste commercial-grade image prompts (.txt & .json)"
+    )
+    parser.add_argument(
+        "--research-video",
+        action="store_true",
+        help="Run Step 1 (Video only): Generate commercial-grade Google Flow (Veo) Video AI prompts (.txt & .json)"
+    )
+    parser.add_argument(
+        "--research-all",
+        action="store_true",
+        help="Run 1-Click Step 1 (Images + Google Flow Videos together)"
+    )
+    parser.add_argument(
+        "--video-category",
+        choices=["all", "motion_bg", "vfx_overlay", "seasonal_video", "podium_video", "macro_aerial", "vertical_broll"],
+        default="all",
+        help="Filter Google Flow video prompt category when running --research-video or --research-all"
     )
     parser.add_argument(
         "--count",
         type=int,
         default=None,
-        help="Number of prompts to generate when running --research (default: 12)"
+        help="Number of prompts to generate when running --research / --research-video (or image count for --research-all)"
+    )
+    parser.add_argument(
+        "--video-count",
+        type=int,
+        default=None,
+        help="Number of video prompts to generate when running --research-all"
     )
     parser.add_argument(
         "--niche",
         type=str,
         default=None,
-        help="Optional niche focus for --research (e.g. 'Ramadan luxury', 'minimalist skincare', 'fintech 3d')"
+        help="Optional niche focus for --research / --research-video (e.g. 'Ramadan lantern', 'corporate silk', 'minimalist skincare')"
     )
 
     # Step 5: Adobe Stock SFTP Upload
@@ -464,6 +624,17 @@ def main():
     )
 
     # Mode and Dry-run
+    vid_group = parser.add_mutually_exclusive_group()
+    vid_group.add_argument(
+        "--skip-video",
+        action="store_true",
+        help="Skip processing video clips (.mp4/.mov) in batch folders"
+    )
+    vid_group.add_argument(
+        "--only-video",
+        action="store_true",
+        help="Process only video clips (.mp4/.mov) and skip image processing"
+    )
     parser.add_argument(
         "--skip-clip",
         action="store_true",
@@ -505,9 +676,31 @@ def main():
         generate_portfolio_report(config.base_dir, custom_output=config.output_dir, log_callback=print)
         return
 
+    if args.research_all:
+        img_count = args.count or config.default_prompt_count
+        vid_count = args.video_count or config.default_video_prompt_count
+        run_research_all_step(
+            config,
+            image_count=img_count,
+            video_count=vid_count,
+            niche=args.niche,
+            video_category=args.video_category,
+        )
+        return
+
     if args.research:
         prompt_count = args.count or config.default_prompt_count
         run_research_step(config, count=prompt_count, niche=args.niche)
+        return
+
+    if args.research_video:
+        prompt_count = args.count or config.default_video_prompt_count
+        run_video_research_step(
+            config,
+            count=prompt_count,
+            niche=args.niche,
+            video_category=args.video_category,
+        )
         return
 
     if args.upload:
@@ -541,13 +734,24 @@ def main():
             print(f"   - Models Dir      : {coordinator.upscaler.models_dir}")
         else:
             print(f"   {coordinator.upscaler.get_installation_instructions()}")
+        ffmpeg_ok = coordinator.video_processor.verify_ffmpeg()
+        ffprobe_ok = coordinator.video_processor.verify_ffprobe()
+        print(f" • FFmpeg (Video)    : {'OK ✅' if ffmpeg_ok else 'MISSING ❌'} ({coordinator.video_processor.ffmpeg_bin or coordinator.video_processor.get_installation_instructions()})")
+        print(f" • FFprobe (Video)   : {'OK ✅' if ffprobe_ok else ('FFmpeg probe ✅' if ffmpeg_ok else 'OpenCV fallback ⚪')}")
+        print(f" • Video Rules       : {config.video_min_duration_sec:.0f}-{config.video_max_duration_sec:.0f}s | FPS {config.video_allowed_fps} | -an={config.video_strip_audio} | {config.video_codec} {config.video_pixel_format}")
         print(f" • Skip Upscale      : {'YES ⏭️' if config.skip_upscale else 'NO'}")
         print(f" • Mode              : {args.type.upper()}")
         return
 
     run_logger = RunLogger(config.logs_dir, run_name="process")
     coordinator = PipelineCoordinator(config, run_logger=run_logger)
-    run_auto_pipeline(coordinator, asset_type=args.type, custom_output=config.output_dir)
+    run_auto_pipeline(
+        coordinator,
+        asset_type=args.type,
+        custom_output=config.output_dir,
+        skip_video=args.skip_video,
+        only_video=args.only_video,
+    )
 
 
 if __name__ == "__main__":

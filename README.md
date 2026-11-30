@@ -72,10 +72,10 @@ flowchart TD
 
 | Step | 1-Click Launcher | What It Does |
 |---|---|---|
-| **Step 1** | `Step1_Research_Prompts.command` | Runs high-demand research, saves `prompts_*.txt` to `~/Desktop/microstock_generator/prompts/`, and opens it automatically for copy-paste. |
-| *(Manual)* | *Generate & Save Raw* | Copy prompts into your AI generator and save raw PNG/JPG images into `<batch>/raw/` (any filename is fine; Step 2 auto-renames outputs from `prompts_*.json` while keeping `.png`/`.jpg` types). |
-| **Step 2** | `Step2_Process_And_Metadata.command` | Processes all `<batch>/raw/` folders (Dedup → Vision QC & SEO → Smart Upscayl → PyMatting Anti-Halo/sRGB → Scientific IQA → XMP + CSV + Dark QA Sheet + `.txt` log) with `caffeinate -i`, then opens `qa_contact_sheet.jpg`. |
-| **Step 3** | `Step3_Upload_SFTP.command` | *(Optional)* Uploads pending `result/` assets to Adobe Stock SFTP (when SFTP is unlocked); otherwise upload via browser Drag & Drop + `Upload CSV`. |
+| **Step 1** | `Step1_Research_Prompts.command` | **1-Click Unified Research:** Generates **both** Image prompts (`prompts_*.txt`) and Google Flow Video prompts (`prompts_video_*.txt`), then opens both automatically for copy-paste. |
+| *(Manual)* | *Generate & Save Raw* | Copy prompts into your AI image/video generator and save raw PNG/JPG/MP4 files into `<batch>/raw/` (any filename is fine; Step 2 auto-renames outputs from `prompts_*.json` while keeping `.png`/`.jpg`/`.mp4` types). |
+| **Step 2** | `Step2_Process_And_Metadata.command` | **1-Click Unified Processing:** Processes **both** Images (Dedup → Vision QC & SEO → Smart Upscayl → PyMatting Anti-Halo/sRGB) and Google Flow Videos (5–60s & 1080p/4K check → 5s Thumbnail Vision QC → FFmpeg `-an` H.264 `yuv420p` → CSV + QA Sheet) with `caffeinate -i`. |
+| **Step 3** | `Step3_Upload_SFTP.command` | *(Optional)* Uploads pending `result/` images & videos to Adobe Stock SFTP (when SFTP is unlocked); otherwise upload via browser Drag & Drop + `Upload CSV`. |
 
 > 💡 Run offline portfolio analytics anytime via CLI: `./run.sh --report`
 
@@ -220,9 +220,16 @@ upload:
 | **iStock / Getty** | Strict sRGB IEC61966-2.1 color profile, tight framing. | Automatic sRGB ICC embedding + 3% tight subject cropping. |
 
 ### 💡 Submitting to Adobe Stock (30-Second Hybrid Finalization)
-1. Drag & drop all images from `result/` into the Adobe Stock Contributor upload portal (or push via SFTP if enabled on your account).
+1. Drag & drop all assets (`.jpg`, `.png`, `.mp4`) from `result/` into the Adobe Stock Contributor upload portal (or push via SFTP if enabled on your account).
 2. Click **Upload CSV** and select `result/adobe_stock_metadata.csv` to auto-fill Titles, Keywords, and Categories.
 3. Click **Select All** → check **"Created using generative AI tools"** (mandatory for AI assets) → **Submit for Review**.
+
+### 🎬 Video AI (Google Flow / Veo) Workflow (35% Royalty)
+1. **Prerequisite**: Install FFmpeg (`brew install ffmpeg` on macOS, `winget install Gyan.FFmpeg` on Windows, `sudo apt install ffmpeg` on Linux).
+2. **Step 1 (1-Click Prompts)**: Double-click `Step1_Research_Prompts.command` (runs `--research-all` to generate both Image & Google Flow Video prompt packs together), or filter via CLI: `./run.sh --research-video --video-category vfx_overlay --count 8`.
+3. **Generate in Flow**: Use `16:9` (or `9:16` for `vertical_broll`), `8s` base duration, and upscale any `720p` results to **`1080p` or `4K`** inside Flow before downloading `.mp4` files into `<batch>/raw/`.
+4. **Step 2 (1-Click Clean & QA)**: Double-click `Step2_Process_And_Metadata.command` (or `./run.sh`) — automatically processes both images and videos in one run. For videos, it strips native Veo audio (`-an`), normalizes H.264 `yuv420p` (`CRF 18`, `+faststart`), conforms non-standard FPS (e.g. `48 fps` → `30 fps`), audits the **5th-second thumbnail frame** (`t = 5.0s`) via 3-frame filmstrip Vision QC, generates `adobe_stock_metadata.csv`, and opens the QA contact sheet(s).
+5. **Skill Reference**: See [.agent/skills/microstock-video-flow/SKILL.md](.agent/skills/microstock-video-flow/SKILL.md) for Google Flow prompt rules and anti-rejection standards.
 
 ---
 

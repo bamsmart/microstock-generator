@@ -202,3 +202,61 @@ def lint_commercial_prompt(prompt: str, asset_type: str = "scene") -> Tuple[str,
 
     return cleaned, warnings
 
+
+def lint_video_prompt(prompt: str, video_category: str = "motion_bg") -> Tuple[str, List[str]]:
+    """
+    Enforce Adobe Stock Commercial-Grade Video AI rules on Google Flow (Veo) prompts:
+    1. Strips forbidden brands, artists, 'in the style of ...', protected landmarks, and AI buzzwords.
+    2. Guarantees category-specific framing/compositing cues (#000000 black background for VFX overlays,
+       empty product stage / clean copy space for podiums & motion backgrounds) plus smooth steady motion
+       and zero text/logos/watermarks.
+    """
+    warnings: List[str] = []
+    cleaned = (prompt or "").strip()
+
+    style_pattern = re.compile(r",?\s*\bin the style of\s+[^,.;]+", re.IGNORECASE)
+    if style_pattern.search(cleaned):
+        cleaned = style_pattern.sub("", cleaned)
+        warnings.append("Removed prohibited 'in the style of ...' reference.")
+
+    all_banned = FORBIDDEN_KEYWORDS | PROTECTED_LANDMARKS | AI_PROMPT_BUZZWORDS
+    for term in sorted(all_banned, key=len, reverse=True):
+        pattern = re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE)
+        if pattern.search(cleaned):
+            cleaned = pattern.sub("", cleaned)
+            warnings.append(f"Removed non-compliant term '{term}' from video prompt.")
+
+    cleaned = re.sub(r"\s*,\s*,+", ", ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).replace(" ,", ",").strip(" ,.")
+
+    lower = cleaned.lower()
+    cat = (video_category or "motion_bg").strip().lower()
+    additions: List[str] = []
+
+    if cat == "vfx_overlay":
+        if "#000000" not in lower and "black background" not in lower:
+            additions.append("isolated on a solid pure black background (#000000) for Screen blend mode")
+    elif cat == "podium_video":
+        if "empty" not in lower and "bare" not in lower:
+            additions.append("completely empty product display surface")
+        if "copy space" not in lower and "negative space" not in lower:
+            additions.append("generous clean negative copy space for designer typography")
+    elif cat in ("motion_bg", "seasonal_video"):
+        if "copy space" not in lower and "negative space" not in lower:
+            additions.append("generous clean negative copy space for titles")
+
+    if "smooth" not in lower and "steady" not in lower and "slow" not in lower:
+        additions.append("smooth steady continuous motion with no abrupt cuts")
+    if "no text" not in lower:
+        additions.append("no text")
+    if "no logo" not in lower:
+        additions.append("no logos")
+    if "no watermark" not in lower:
+        additions.append("no watermarks")
+
+    if additions:
+        cleaned = f"{cleaned}, {', '.join(additions)}"
+
+    return cleaned, warnings
+
+

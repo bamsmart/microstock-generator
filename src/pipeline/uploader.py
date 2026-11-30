@@ -23,7 +23,7 @@ from .config import PipelineConfig
 from .logger import redact_secrets
 from .manifest import ManifestManager, calculate_file_hash
 
-UPLOADABLE_EXTS = {".jpg", ".jpeg", ".png"}
+UPLOADABLE_EXTS = {".jpg", ".jpeg", ".png", ".mp4", ".mov"}
 
 
 class AdobeSFTPUploader:
@@ -210,7 +210,7 @@ class AdobeSFTPUploader:
                         ],
                         capture_output=True,
                         text=True,
-                        timeout=120,
+                        timeout=600,
                     )
                     if proc.returncode == 0:
                         ok = True
