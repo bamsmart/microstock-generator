@@ -1,9 +1,9 @@
 ---
 name: microstock-adobe-stock
-description: Commercial-grade Adobe Stock rules, anti-rejection isolated studio prompt engineering, anti-similar-content curation, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, curating upload batches, or optimizing titles/keywords for Adobe Stock.
+description: Commercial-grade Adobe Stock rules, GenAI category priority matrix (Tier S/A/C), anti-rejection isolated studio prompt engineering, anti-similar-content curation, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, curating upload batches, or optimizing titles/keywords for Adobe Stock.
 ---
 
-# Adobe Stock Commercial-Grade Microstock Skill (v3 — Zero-Rejection & Anti-Similar Content)
+# Adobe Stock Commercial-Grade Microstock Skill (v3.1 — Zero-Rejection, Anti-Similar Content & GenAI Category Priority)
 
 Follow these strict commercial, technical, and legal standards for every Generative AI asset targeting **Adobe Stock** (plus Freepik, Vecteezy, and Dreamstime). Every asset is reviewed at **100%–300% zoom** under Adobe's Quality & Technical Standards.
 
@@ -42,7 +42,7 @@ Apply these rules alongside `prompt_history.json` so high-demand assets do not t
 
 ## 4. Workflow Modes & Batch Structure
 - **Full Batch Mode (Default when given a theme/niche)**: Generate **10 distinct concepts** (no visual duplicates) split into **7 Isolated Assets (`1:1`)** + **3 Full-Scene Commercial Backgrounds (`3:2`)**.
-- **Niche & Strategy Research Mode**: Recommend high-converting micro-niche isolated PNGs and copy-space JPEGs aligned with the H-90 to H-120 seasonal window.
+- **Niche & Strategy Research Mode**: Automatically prioritize **Tier S & Tier A GenAI categories** (Section 6A) to recommend high-converting micro-niche isolated PNGs and copy-space JPEGs aligned with the H-90 to H-120 seasonal window.
 - **Single Concept / Metadata-Only Mode**: Generate prompt (if needed), filename, title, and 35–45 ranked keywords for one specific asset.
 
 ---
@@ -80,9 +80,25 @@ Never include: `8k`, `4k`, `hd`, `photorealistic`, `hyperrealistic`, `unreal eng
 
 ---
 
-## 6. Daily High-Demand Research Strategy (3–4 Months Ahead + Zero Repeats)
+## 6. Daily High-Demand Research Strategy (GenAI Category Priority + 3–4 Months Ahead + Zero Repeats)
+
+### A. GenAI Category Priority Matrix (Buyer Demand vs. Curation Safety)
+Always weight niche selection toward categories with the highest commercial demand and lowest AI rejection/IP risk:
+- **Tier S — Primary Focus (Highest Demand & Lowest Rejection Risk)**:
+  1. **Graphic Resources (#1 for GenAI)**: Ready-to-use design assets. Focus on solid/opaque **Isolated PNGs (`1:1`)** (3D matte clay icons, ceramics, botanicals, bakery/food, seasonal ornaments on `#FFFFFF`) and **Commercial Backgrounds (`3:2`)** (travertine, raw linen, wood textures, smooth abstract gradients, product display podiums, hero banners with generous copy space).
+  2. **Business**: High-budget B2B, SaaS, fintech, and corporate buyers. Focus on abstract 3D/isometric tech concepts (AI, cybersecurity, data flow, financial growth), minimalist faceless workspaces, and **ESG / Green Business** visuals.
+  3. **The Environment**: Rising global demand for sustainability and climate-tech campaigns. Focus on clean renewable energy (solar panels, aesthetic wind turbines), eco-packaging, circular economy concepts, and macro botanicals/nature.
+- **Tier A — High Demand (Requires Strict AI Guardrails)**:
+  1. **Lifestyle**: Strictly **faceless / hands-free** compositions (flat-lay coffee & desk setups, cozy minimalist interiors, skincare/wellness arrangements, natural-light food styling). Never include human faces or hands.
+  2. **Industry**: Smart factory, logistics, agritech, and energy tech. **Guardrail**: Avoid overly dense machinery, tangled cables, or intricate mechanical joints that break down at 100% zoom inspection.
+- **Tier C — Avoid for GenAI (High Rejection & IP/Release Risk)**:
+  - **People**: Highest AI rejection rate due to anatomy artifacts (fingers, eyes, teeth, plastic skin) and Model Release risks.
+  - **Buildings and Architecture & Travel**: High risk of copyrighted landmark/Property Release flags and warped perspective lines/windows at 100% zoom.
+  - **Transport**: High Trademark/IP risk (vehicle silhouettes resembling real brands) plus wheel/rim and license plate distortions.
+
+### B. Rolling Seasonal Window & Anti-Repeat History
 Buyers, agencies, and brands license seasonal assets **90–120 days (3–4 months) in advance**:
-- Always target the **H-90 to H-120 rolling calendar window** (e.g., Dec → Mar–Apr: Ramadan/Eid, Spring Botanicals, Tax Season, Earth Day, Easter, Q2 Business/ESG) combined with **daily rotating evergreen niches** (24 commercial verticals).
+- Always target the **H-90 to H-120 rolling calendar window** (e.g., Dec → Mar–Apr: Ramadan/Eid, Spring Botanicals, Tax Season, Earth Day, Easter, Q2 Business/ESG) combined with **daily rotating evergreen niches** (24 commercial verticals), prioritized through the **Tier S & Tier A** matrix above.
 - **Mandatory 120-Day Anti-Repeat History (`prompt_history.json`)**: Log every generated subject & prompt signature; reject exact or fuzzy-similar duplicates (Jaccard ≥ 0.50) across at least 120 days so daily generation always produces fresh, non-spammy portfolio coverage.
 
 ---
