@@ -15,21 +15,22 @@ A **$0 / Free-Tier Hybrid Microstock Automation Pipeline** that covers **high-de
 ## 📑 Table of Contents
 1. [Core Capabilities](#core-capabilities)
 2. [End-to-End Hybrid Workflow](#end-to-end-hybrid-workflow)
-3. [Quick Start (1-Click Launchers)](#quick-start-1-click-launchers)
-4. [Free-Tier AI Setup (Optional, $0)](#free-tier-ai-setup-optional-0)
-5. [Folder Structure Workflows](#folder-structure-workflows)
-6. [CLI Reference & Scheduled Automation](#cli-reference--scheduled-automation)
-7. [Configuration (`config.yaml`)](#configuration-configyaml)
-8. [Microstock Compliance Cheat-Sheet](#microstock-compliance-cheat-sheet)
-9. [Security & Secret Protection](#security--secret-protection)
-10. [Troubleshooting & FAQ](#troubleshooting--faq)
-11. [License](#license)
+3. [Step 1 High-Demand Global Event Engine](#step-1-high-demand-global-event-engine)
+4. [Quick Start (1-Click Launchers)](#quick-start-1-click-launchers)
+5. [Free-Tier AI Setup (Optional, $0)](#free-tier-ai-setup-optional-0)
+6. [Folder Structure Workflows](#folder-structure-workflows)
+7. [CLI Reference & Scheduled Automation](#cli-reference--scheduled-automation)
+8. [Configuration (`config.yaml`)](#configuration-configyaml)
+9. [Microstock Compliance Cheat-Sheet](#microstock-compliance-cheat-sheet)
+10. [Security & Secret Protection](#security--secret-protection)
+11. [Troubleshooting & FAQ](#troubleshooting--faq)
+12. [License](#license)
 
 ---
 
 ## Core Capabilities
 
-- 📈 **Step 1 — Daily Global Event Rotation & Unified 3-3-3 Prompt Pack (`--research-all`):** Rotates **40+ Global Commercial, Cultural & Seasonal Events** across 12 months (`event_history.json` 45-day cooldown so consecutive days never repeat the same event), pulls live **multi-region Google Trends RSS** (`US`, `GB`, `DE`, `JP`, `AU`, `SG`, `CA`, `FR`, `ID`, `IN`), enforces a **120-day rolling `prompt_history.json`** + edge-safe isolated studio prompt rules (`#FFFFFF` zero-gradient backdrop, `100mm macro f/11`, opaque subjects, zero shadows), and exports **one single unified `.txt` & `.json` file** (`3 Scene + 3 Isolated + 3 Google Flow Video` per event) into `~/Desktop/microstock_generator/prompts/`.
+- 📈 **Step 1 — Daily Global Event Rotation & Unified 3-3-3 Prompt Pack (`--research-all`):** Rotates **43 Global Commercial, Cultural & Seasonal Events** ranked by **Commercial Tier & Demand Score (90-99)** across 12 months (`event_history.json` 45-day cooldown so consecutive days never repeat the same event), targets the **45-to-150-Day Forward Buyer Window** (H-45..H-150), pulls live **multi-region Google Trends RSS** (`US`, `GB`, `DE`, `JP`, `AU`, `SG`, `CA`, `FR`, `ID`, `IN`), enforces a **120-day rolling `prompt_history.json`** + edge-safe isolated studio prompt rules (`#FFFFFF` zero-gradient backdrop, `100mm macro f/11`, opaque subjects, zero shadows), and exports **one single unified `.txt` & `.json` file** (`3 Scene + 3 Isolated + 3 Google Flow Video` per event) into `~/Desktop/microstock_generator/prompts/`.
 - 🧠 **Free-Tier Cloud AI Router ($0, Zero Credit Card):** Automatically routes text & vision tasks across free-tier providers with built-in RPM throttling, `certifi` SSL support (fixes macOS Python SSL errors), and automatic fallback (**Groq `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → Gemini `gemini-3.8-flash` → Mistral → OpenRouter `:free`**), plus deterministic offline fallbacks when no API key is configured.
 - ♻️ **Per-File Incremental Processing:** Tracks raw SHA-256 hashes in `result/manifest.json` so adding new images to an existing `raw/` folder only processes the **new** files, skips already-processed assets (saving Vision quota & GPU time), and appends cleanly to `adobe_stock_metadata.csv`.
 - 🔍 **Single-Call Vision QC + Page-1 Adobe Stock SEO:** Audits raw AI images at 100% detail **before** upscaling (rejecting halos, messy shadows, pixel gaps, soft focus, plastic artifacts, bad hands, garbled text into `rejected_ai_qa/`) while simultaneously generating ultra-specific Titles (≤ 70 chars, no commas), 3-tier ranked Keywords (35–45, blocking generic filler spam), Category IDs (1–21), and SEO Filenames (≤ 30 chars).
@@ -58,6 +59,71 @@ flowchart TD
     RES --> UP["Upload to Adobe Stock<br>Manual Drag & Drop + CSV (or Step3_Upload_SFTP.command)"]
     UP --> LOG["logs/run_*.txt<br>Plain-text summary report"]
 ```
+
+---
+
+## Step 1 High-Demand Global Event Engine
+
+The Step 1 Research Engine rotates **43 Global Commercial & Cultural Events** across 12 months, specifically engineered to target Adobe Stock's highest-revenue buyer queries.
+
+### Key Capabilities & Strategy
+
+1. **Forward Buyer Horizon (H-45 to H-150 Days)**: Microstock buyers license assets **1.5 to 4 months in advance**. Step 1 dynamically targets upcoming seasonal events to capture peak commercial demand.
+2. **Commercial Tier & Demand Score Prioritization**: Every catalog event is ranked with a `demand_score` (90–99 for Tier 1 high-revenue events like Black Friday, Ramadan, Lunar New Year, Earth Day, Christmas, Back-to-School, Corporate Finance).
+3. **Multi-Region Live Google Trends RSS**: Pulls live trend signals across 10 global buyer markets (`US`, `GB`, `DE`, `JP`, `AU`, `SG`, `CA`, `FR`, `ID`, `IN`).
+4. **3-in-1 Unified Prompt Engine (Scene + Isolated + Video)**:
+   - **3:2 Scene**: Natural daylight, 50mm optics, authentic materials, clean negative copy space.
+   - **1:1 Edge-Safe Isolated**: Seamless `#FFFFFF` pure white, 100mm macro f/11, solid opaque subjects (ceramics, leather, wood, cast iron, 3D clay icons), zero shadows, zero glass/fur/smoke risk.
+   - **16:9 / 9:16 Google Flow (Veo) Video**: Locked tripod, steady dolly/aerial, or `#000000` VFX overlays.
+5. **Anti-Repeat & Portfolio Diversity**: 45-day event rotation cooldown (`event_history.json`) + 120-day prompt history duplicate check (`prompt_history.json`).
+
+### Global Event Catalog (43 Commercial Events)
+
+| Month | Event ID | Event Name & Niche | Tier & Score | Primary Target Buyers |
+| :--- | :--- | :--- | :--- | :--- |
+| **Jan** | `q1_corporate_finance` | Q1 Corporate Finance & Fresh Start | Tier 1 (95) | SaaS, fintech, consulting decks |
+| **Jan** | `dry_january_wellness` | Dry January & Holistic Wellness | Tier 2 (85) | Wellness apps, supplements, clean nutrition |
+| **Jan** | `winter_alpine_sports` | Winter Alpine & Snow Adventure | Tier 2 (82) | Outdoor apparel, ski resorts, winter travel |
+| **Jan** | `data_privacy_cyber` | Data Privacy Day & Cybersecurity | Tier 1 (92) | B2B SaaS, enterprise security, cloud keynotes |
+| **Feb** | `lunar_new_year` | Lunar Chinese New Year | Tier 1 (98) | Retail promos, greeting cards, e-commerce, F&B |
+| **Feb** | `valentines_romance` | Valentine's Day Minimalist Romance | Tier 1 (95) | Florists, luxury gifts, beauty brands |
+| **Feb** | `ramadan_kareem` | Ramadan Kareem & Geometric Lanterns | Tier 1 (98) | MENA/SEA e-commerce, hospitality, greetings |
+| **Feb** | `world_cancer_care` | World Cancer Day & Preventive Care | Tier 2 (88) | Hospitals, biotech, wellness insurance, NGOs |
+| **Mar** | `holi_colors` | Holi Festival of Colors | Tier 2 (85) | Cultural campaigns, creative agencies, drinks |
+| **Mar** | `international_womens_day` | International Women's Day & Leadership | Tier 1 (94) | Corporate HR, editorial headers, brand tributes |
+| **Mar** | `eid_mubarak` | Eid al-Fitr Luxury Tableware & Crescent | Tier 1 (98) | Eid hampers, luxury retail, hospitality |
+| **Mar** | `spring_cherry_blossom` | Spring Cherry Blossom & Botanicals | Tier 2 (88) | Cosmetics, skincare packaging, travel ads |
+| **Apr** | `world_health_day` | World Health Day & Digital Healthcare | Tier 1 (93) | Telehealth, medical devices, health insurance |
+| **Apr** | `earth_day_esg` | Earth Day, Renewable Energy & ESG | Tier 1 (96) | Corporate ESG reports, clean-tech, eco packaging |
+| **Apr** | `easter_spring_brunch` | Easter Pastel Crafts & Spring Table | Tier 2 (90) | Supermarkets, bakeries, greeting cards |
+| **Apr** | `tax_personal_finance` | Tax Season & Personal Finance | Tier 1 (95) | Fintech apps, accounting software, wealth |
+| **Apr** | `songkran_water_festival` | Songkran Water Festival | Tier 2 (84) | Tourism boards, airlines, summer wellness |
+| **May** | `mothers_day_botanicals` | Mother's Day Luxury Botanicals | Tier 1 (96) | Gift shops, fragrance brands, greeting cards |
+| **May** | `mental_health_awareness` | Mental Health & Mindfulness Month | Tier 1 (92) | Therapy apps, HR employee wellness, apps |
+| **May** | `summer_travel_prep` | Outdoor Summer Travel & Luggage | Tier 1 (94) | Airlines, booking apps, luggage, insurance |
+| **Jun** | `pride_diversity_inclusion` | Pride Month & Corporate DEI | Tier 1 (95) | Corporate HR, DEI reports, inclusion banners |
+| **Jun** | `world_environment_day` | World Environment Day & Sustainability | Tier 1 (94) | Eco-branding, corporate ESG reports, clean-tech |
+| **Jun** | `fathers_day_heritage` | Father's Day Craft & Heritage Gifts | Tier 2 (88) | Menswear, leather goods, specialty coffee |
+| **Jun** | `summer_solstice_drinks` | Summer Solstice & Cafe Beverages | Tier 2 (86) | Cafes, beverage brands, summer menus |
+| **Jun** | `international_yoga_day` | International Yoga & Outdoor Mindfulness | Tier 2 (87) | Fitness apps, activewear brands, retreats |
+| **Jul** | `midyear_ecommerce_sale` | Mid-Year E-Commerce Sales & 3D Podiums | Tier 1 (96) | Online marketplaces, UI designers, retail ads |
+| **Jul** | `summer_fitness_hydration` | Summer Fitness & Active Hydration | Tier 2 (88) | Sportswear, nutrition brands, gym memberships |
+| **Jul** | `outdoor_camping_vanlife` | Outdoor Camping & Nature Retreat | Tier 2 (86) | Outdoor gear, eco tourism, campervan rentals |
+| **Aug** | `back_to_school_edtech` | Back to School & EdTech Learning | Tier 1 (98) | Education platforms, stationery retail |
+| **Aug** | `late_summer_harvest` | Farmers Market & Culinary Harvest | Tier 2 (85) | Grocery chains, recipe apps, organic food |
+| **Aug** | `creator_workspace_economy` | Creator Economy & Remote Workspace | Tier 1 (93) | Productivity tools, creator platforms, audio gear |
+| **Sep** | `mid_autumn_mooncake` | Mid-Autumn Lantern & Mooncake Festival | Tier 1 (92) | Bakery hampers, luxury hotels, cultural cards |
+| **Sep** | `autumn_hygge_interiors` | Autumn Cozy Hygge Interiors & Coffee | Tier 2 (88) | Interior decor, specialty coffee, hospitality |
+| **Sep** | `enterprise_cloud_ai` | Enterprise Cloud AI & Tech Keynotes | Tier 1 (96) | B2B SaaS, cloud conferences, dev platforms |
+| **Oct** | `diwali_festival_lights` | Diwali Festival of Lights | Tier 1 (97) | Festive retail promos, gold & jewelry ads |
+| **Oct** | `halloween_editorial` | Halloween Editorial Autumn Decor | Tier 1 (93) | Retail banners, party planners, POD, F&B |
+| **Oct** | `world_mental_health_oct` | World Mental Health Day & Workspaces | Tier 1 (92) | Healthcare platforms, HR wellness, apps |
+| **Nov** | `black_friday_cyber_monday` | Black Friday & Cyber Monday Luxury | Tier 1 (99) | E-commerce banners, luxury retail ads |
+| **Nov** | `thanksgiving_harvest` | Thanksgiving Harvest Table & Culinary | Tier 1 (94) | Grocery chains, recipe platforms, hospitality |
+| **Nov** | `singles_day_logistics` | Singles Day 11.11 & Global Logistics | Tier 1 (95) | Logistics platforms, courier apps, e-commerce |
+| **Dec** | `christmas_holiday_botanicals` | Christmas Holiday Botanicals & Gifts | Tier 1 (99) | Retail holiday ads, greeting cards, packaging |
+| **Dec** | `new_years_eve_celebration` | New Year's Eve Celebration & Gold Bokeh | Tier 1 (97) | Year-end corporate reports, hospitality |
+| **Dec** | `winter_solstice_cabin` | Winter Solstice & Cozy Cabin Retreat | Tier 2 (85) | Hospitality, winter wellness, home fragrance |
 
 ---
 
