@@ -1,11 +1,11 @@
 ---
 name: microstock-adobe-stock
-description: Commercial-grade Adobe Stock rules, anti-rejection isolated studio prompt engineering, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, or optimizing titles/keywords for Adobe Stock.
+description: Commercial-grade Adobe Stock rules, anti-rejection isolated studio prompt engineering, anti-similar-content curation, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, curating upload batches, or optimizing titles/keywords for Adobe Stock.
 ---
 
-# Adobe Stock Commercial-Grade Microstock Skill (v2 — Zero-Rejection Isolated & Scene)
+# Adobe Stock Commercial-Grade Microstock Skill (v3 — Zero-Rejection & Anti-Similar Content)
 
-Follow these strict commercial, technical, and legal standards for every Generative AI asset targeting **Adobe Stock** (plus Shutterstock, Freepik, and iStock). Every asset is reviewed at **100%–300% zoom** under Adobe's [Quality & Technical Standards](https://helpx.adobe.com/stock/contributor/content-moderation/quality-technical-standards-reasons-content-refusal.html).
+Follow these strict commercial, technical, and legal standards for every Generative AI asset targeting **Adobe Stock** (plus Freepik, Vecteezy, and Dreamstime). Every asset is reviewed at **100%–300% zoom** under Adobe's Quality & Technical Standards.
 
 ---
 
@@ -15,6 +15,7 @@ Never allow any of the following in prompts, images, titles, or keywords:
 - **Artists & Styles**: Never use living or deceased artist names or `"in the style of [artist]"` (strictly prohibited by Adobe Stock Generative AI policy).
 - **Protected Landmarks & Architecture**: Avoid recognizable landmarks or modern copyrighted buildings (`Eiffel Tower`, `Burj Khalifa`, `Louvre`, `Sydney Opera House`, `Hollywood Sign`, `Empire State Building`, etc.).
 - **People & Releases**: Avoid recognizable faces, celebrities, or complex hand/crowd scenes. Prefer **faceless/hands-free editorial compositions**, tangible objects, botanicals, food, workspaces, interiors, podiums, and 3D clay icons.
+- **No Embedded Text**: Keep all assets 100% text-free so global buyers can add localized copy (only exception: standalone 3D year numerals like `2027` for New Year assets).
 - **No Illustrative Editorial**: Generative AI cannot be submitted as editorial; keep concepts 100% commercial evergreen or seasonal.
 
 ---
@@ -29,7 +30,24 @@ Adobe Stock rejects isolated AI assets at 3–5× higher rates than scenes becau
 
 ---
 
-## 3. Commercial-Grade Prompt Formulas
+## 3. Anti-"Similar Content" Rejection Rules (Curation & Batching)
+Apply these rules alongside `prompt_history.json` so high-demand assets do not trigger Adobe Stock's "Similar Content" or spam filters:
+1. **Micro-Niche Differentiation**: Avoid generic, oversaturated concepts and default AI aesthetics. Add specific commercial angles, functional copy-space placement (e.g., left-side negative space for promo banners), distinct tactile styles (`papercut`, `macro photography`, `3D matte clay`, `ceramic`), or intentional lighting setups.
+2. **Max 3 Variations Rule**: Limit output to a **maximum of 3 variations** per concept/scenario. Valid variations must differ drastically in camera angle (`wide shot`, `close-up`, `top-down`), visual style, or object interaction—never mere color swaps, flips/rotations, slight crops, or near-duplicate AI generations.
+3. **Cohesive Sets Across Different Subjects**: To encourage multi-asset buyer licensing without triggering similarity flags, maintain consistent lighting/palette across *different objects* (e.g., a lantern, a ceramic bowl, and a gift box) rather than repeating the same object.
+4. **Metadata Diversification**: Never copy-paste identical titles or keyword sequences across multiple assets. Every file must have a unique title and distinct **top-10 keywords** describing visual details exclusive to that file.
+5. **Mixed-Concept Batching & Staggered Uploads**: Mix **4–5 distinct concepts/micro-niches** inside a single upload batch instead of submitting 20 files of the same theme at once. Stagger seasonal series uploads across several weeks.
+
+---
+
+## 4. Workflow Modes & Batch Structure
+- **Full Batch Mode (Default when given a theme/niche)**: Generate **10 distinct concepts** (no visual duplicates) split into **7 Isolated Assets (`1:1`)** + **3 Full-Scene Commercial Backgrounds (`3:2`)**.
+- **Niche & Strategy Research Mode**: Recommend high-converting micro-niche isolated PNGs and copy-space JPEGs aligned with the H-90 to H-120 seasonal window.
+- **Single Concept / Metadata-Only Mode**: Generate prompt (if needed), filename, title, and 35–45 ranked keywords for one specific asset.
+
+---
+
+## 5. Commercial-Grade Prompt Formulas (Always in English)
 
 ### A. Edge-Safe Isolated Assets (`isolated`, Aspect Ratio `1:1`)
 **Subject Selection Rule (CRITICAL)**:
@@ -62,26 +80,26 @@ Never include: `8k`, `4k`, `hd`, `photorealistic`, `hyperrealistic`, `unreal eng
 
 ---
 
-## 4. Daily High-Demand Research Strategy (3–4 Months Ahead + Zero Repeats)
+## 6. Daily High-Demand Research Strategy (3–4 Months Ahead + Zero Repeats)
 Buyers, agencies, and brands license seasonal assets **90–120 days (3–4 months) in advance**:
-- Always target the **H-90 to H-120 rolling calendar window** (e.g., late Nov → late Feb to late Mar: Ramadan/Eid, Spring Botanicals, Tax Season, Earth Day, Easter, Q2 Business/ESG) combined with **daily rotating evergreen niches** (24 commercial verticals).
-- **Mandatory 120-Day Anti-Repeat History (`prompt_history.json`)**: Log every generated subject & prompt signature; reject exact or fuzzy-similar duplicates (Jaccard ≥ 0.50) across at least 120 days so daily generation always produces fresh, non-spammy portfolio coverage (preventing Adobe Stock "Similar Content" refusals).
+- Always target the **H-90 to H-120 rolling calendar window** (e.g., Dec → Mar–Apr: Ramadan/Eid, Spring Botanicals, Tax Season, Earth Day, Easter, Q2 Business/ESG) combined with **daily rotating evergreen niches** (24 commercial verticals).
+- **Mandatory 120-Day Anti-Repeat History (`prompt_history.json`)**: Log every generated subject & prompt signature; reject exact or fuzzy-similar duplicates (Jaccard ≥ 0.50) across at least 120 days so daily generation always produces fresh, non-spammy portfolio coverage.
 
 ---
 
-## 5. Page-1 Adobe Stock SEO Metadata Standards
-- **Filename**: ASCII snake_case, specific to main subject, **≤ 30 characters** including extension (`.jpg` / `.png`).
-- **Title**: **≤ 70 characters**, plain English phrase, **zero commas**, zero brands/buzzwords. Formula:
+## 7. Page-1 Adobe Stock SEO Metadata Standards
+- **Filename**: ASCII `snake_case`, specific to main subject, **≤ 30 characters** including extension (`.jpg` / `.png`).
+- **Title**: **≤ 70 characters**, plain English phrase, **zero commas**, zero brands/buzzwords, unique per asset. Formula:
   `[Specific Style/Material] + [Exact Main Subject] + [Key Visual Detail/Color] + [Setting/Copy Space or Isolated]`
-- **Keywords (35–45, strictly ranked by Adobe search weight)**:
-  - **#1–#10 (Highest Weight)**: Exact literal subject, medium/style, and primary commercial concept.
+- **Keywords (35–45, lowercase, comma-separated, strictly ranked by Adobe search weight)**:
+  - **#1–#10 (Highest Weight)**: Exact literal subject, medium/style, and primary commercial concept. Must be uniquely tailored per file.
   - **#11–#25 (Visual Specifics)**: Exact colors, materials/textures, lighting, camera angle/framing.
   - **#26–#45 (Buyer Intent)**: Target industries and commercial uses (`skincare`, `packaging`, `hero banner`, `branding`, `e-commerce`).
   - **Ban Generic Filler Spam**: Strip weak fillers (`beautiful`, `nice`, `creative`, `artistic`, `visual`, `element`, `object`, `image`, `high quality`).
 
 ---
 
-## 6. Technical & Portal Submission Checklist
+## 8. Technical & Portal Submission Checklist
 - **Resolution**: `4 MP` to `100 MP`, **≤ 45 MB**, embedded **sRGB IEC61966-2.1** ICC profile on BOTH JPEGs and transparent PNGs.
 - **Isolated PNG Cleanup**: Fill tiny interior alpha pinholes (≤ 64 px), strip white matte fringes, zero RGB on transparent pixels, tight crop with 3% margin, auto-reupscale if under 4.0 MP.
 - **100% Zoom QC**: Reject soft edges, gray halos, pixel cracks, noise in white space, extra fingers, garbled text, and over-sharpened artifacts *before* upscaling.
