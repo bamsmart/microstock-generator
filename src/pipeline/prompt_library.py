@@ -87,6 +87,54 @@ def assess_isolation_risk(prompt: str) -> List[str]:
     return hits
 
 
+_WHITE_SUBJECT_PAT = re.compile(
+    r"(?:^|\b)(?:matte\s+|crisp\s+|pure\s+|solid\s+|off-)?(?:white|ivory|snow-white|cream)"
+    r"\b(?!\s+background|\s+seamless|\s+marble|\s+surface|\s+rim|\s+label|\s+button|\s+accent|\s+birch)",
+    re.IGNORECASE,
+)
+
+_COMMERCIAL_HUMAN_PATS = (
+    (re.compile(r"\b(?<!-)hand(?!-?painted|-?crafted|-?made|-?woven|-?carved|-?thrown|-?dyed|-?stitched|-?knit|s-free|le|les|bag|bags)\b", re.I), "human hands/release risk"),
+    (re.compile(r"\bhands\b(?!-free)", re.I), "human hands/release risk"),
+    (re.compile(r"\b(?:fingers|person|people|volunteer|volunteers|practitioner|skier|crowd|portrait of|team of professionals|human face|faces)\b", re.I), "human/anatomy/release risk"),
+)
+
+_COMMERCIAL_TEXT_PAT = re.compile(
+    r"\b(?:chinese character|kanji|calligraphy|writing|lettering|inscription|signage|informational displays?|text display|encrypted code)\b",
+    re.I,
+)
+
+
+def assess_isolated_contrast_risk(subject: str) -> List[str]:
+    """Flag white/ivory/cream subjects that blend into a #FFFFFF isolated backdrop."""
+    if _WHITE_SUBJECT_PAT.search(subject or ""):
+        return ["low-contrast white/cream subject on white background"]
+    return []
+
+
+def assess_commercial_ai_risk(prompt: str, subject: str = "", asset_type: str = "scene") -> List[str]:
+    """
+    Detect commercial Adobe Stock AI risks in prompts/subjects:
+      - Human hands / people / volunteers / faces (anatomy + model release risk)
+      - Garbled text risk (calligraphy, writing, signage, characters)
+      - Low-contrast white-on-white subjects (when asset_type == 'isolated')
+    Negated clauses like 'no text, no people, no hands' are stripped before checking.
+    """
+    raw_combined = f"{subject} {prompt}".strip()
+    cleaned = re.sub(r"\b(?:no|without|zero)\s+[a-z\- ]{0,30}?(?=,|\.|$)", " ", raw_combined.lower())
+    hits: List[str] = []
+    for pat, reason in _COMMERCIAL_HUMAN_PATS:
+        if pat.search(cleaned) and reason not in hits:
+            hits.append(reason)
+    if _COMMERCIAL_TEXT_PAT.search(cleaned):
+        hits.append("embedded text/calligraphy risk")
+    if (asset_type or "").lower() == "isolated":
+        for r in assess_isolated_contrast_risk(subject):
+            if r not in hits:
+                hits.append(r)
+    return hits
+
+
 # ---------------------------------------------------------------------------
 # Offline combinatorial library (fallback when no LLM key is configured)
 # months: [] = evergreen, otherwise preferred calendar months (1-12)

@@ -261,6 +261,7 @@ class VisionQAAuditor:
         using a 3-frame filmstrip (Start | 5.0s Adobe Thumbnail | End).
         Falls back gracefully to LocalMetadataEngine(asset_type='video') when offline.
         """
+        vid_ext = ".mov" if str(getattr(self.config, "video_export_profile", "prores_hq")).lower() == "prores_hq" else ".mp4"
         folder_hint = prompt_hint or video_path.parent.name.replace("_result", "").replace("_upscaled", "")
         if folder_hint.lower() in ("raw", "result", "upscaled", "input", "microstock_generator", "microstock-generator", ""):
             folder_hint = ""
@@ -289,7 +290,7 @@ class VisionQAAuditor:
                 "category_id": cat_id,
                 "category_name": cat_name,
                 "suggested_filename": sanitize_filename(
-                    video_path.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                    video_path.stem, ext=vid_ext, max_len=self.config.max_filename_chars
                 ),
                 "provider": "offline_local_metadata",
             }
@@ -307,7 +308,7 @@ class VisionQAAuditor:
                 "category_id": 8,
                 "category_name": ADOBE_STOCK_CATEGORIES[8],
                 "suggested_filename": sanitize_filename(
-                    video_path.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                    video_path.stem, ext=vid_ext, max_len=self.config.max_filename_chars
                 ),
                 "provider": "error",
             }
@@ -381,7 +382,7 @@ class VisionQAAuditor:
                 "category_id": cat_id,
                 "category_name": cat_name,
                 "suggested_filename": sanitize_filename(
-                    video_path.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                    video_path.stem, ext=vid_ext, max_len=self.config.max_filename_chars
                 ),
                 "provider": f"fallback_local ({provider})",
             }
@@ -409,7 +410,7 @@ class VisionQAAuditor:
         cat_id = normalize_category_id(data.get("category_id", 8))
         cat_name = ADOBE_STOCK_CATEGORIES[cat_id]
         raw_slug = str(data.get("filename_slug", "")).strip() or video_path.stem
-        suggested_filename = sanitize_filename(raw_slug, ext=".mp4", max_len=self.config.max_filename_chars)
+        suggested_filename = sanitize_filename(raw_slug, ext=vid_ext, max_len=self.config.max_filename_chars)
 
         score = float(data.get("score", 0.9))
         passed = bool(data.get("passed", score >= 0.72))

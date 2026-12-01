@@ -225,8 +225,11 @@ def generate_video_qa_contact_sheet(
         mb = stats.get("file_size_mb", "?")
         audio_lbl = "AUDIO!" if stats.get("has_audio") is True else "NO AUDIO"
         blur = stats.get("blur_effect")
+        br = stats.get("bitrate_mbps")
 
         line1 = f"{fname[:30]} [{status_label}]  |  {res_str} ({res_lbl})  |  {fps} fps  |  {dur}s  |  {audio_lbl}  |  {mb} MB"
+        if br is not None:
+            line1 += f"  |  {br} Mbps"
         if blur is not None:
             line1 += f"  |  5s blur={blur}"
         line2 = (

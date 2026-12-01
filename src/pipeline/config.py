@@ -132,6 +132,11 @@ class PipelineConfig:
     research_horizon_min_days: int = 90
     research_horizon_max_days: int = 120
     research_history_days: int = 120
+    research_events_per_day: int = 5
+    research_prompts_per_type: int = 3
+    research_event_cooldown_days: int = 45
+    research_event_horizon_min_days: int = 45
+    research_event_horizon_max_days: int = 150
 
     # Step 5: Adobe Stock SFTP Upload
     sftp_host: str = "sftp.contributor.adobestock.com"
@@ -153,9 +158,15 @@ class PipelineConfig:
     )
     video_max_file_size_mb: float = 3900.0
     video_strip_audio: bool = True
+    video_export_profile: str = "prores_hq"  # "prores_hq" (Apple ProRes 422 HQ .mov, default), "h264_adobe" (20M HD / 45M 4K CBR .mp4), or "h264_crf"
     video_codec: str = "libx264"
     video_pixel_format: str = "yuv420p"
     video_crf: int = 18
+    video_target_bitrate_hd_mbps: int = 20
+    video_target_bitrate_4k_mbps: int = 45
+    video_min_bitrate_hd_mbps: float = 14.0
+    video_min_bitrate_4k_mbps: float = 30.0
+    video_gop_size: int = 24
     video_preset: str = "medium"
     video_conform_nonstandard_fps: bool = True
     video_thumbnail_check_sec: float = 5.0
@@ -298,6 +309,11 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.research_horizon_min_days = int(res_cfg.get("horizon_min_days", cfg.research_horizon_min_days))
     cfg.research_horizon_max_days = int(res_cfg.get("horizon_max_days", cfg.research_horizon_max_days))
     cfg.research_history_days = int(res_cfg.get("history_retention_days", cfg.research_history_days))
+    cfg.research_events_per_day = int(res_cfg.get("events_per_day", cfg.research_events_per_day))
+    cfg.research_prompts_per_type = int(res_cfg.get("prompts_per_type_per_event", cfg.research_prompts_per_type))
+    cfg.research_event_cooldown_days = int(res_cfg.get("event_cooldown_days", cfg.research_event_cooldown_days))
+    cfg.research_event_horizon_min_days = int(res_cfg.get("event_horizon_min_days", cfg.research_event_horizon_min_days))
+    cfg.research_event_horizon_max_days = int(res_cfg.get("event_horizon_max_days", cfg.research_event_horizon_max_days))
 
     log_cfg = data.get("logging", {})
     if "logs_dir" in log_cfg and log_cfg["logs_dir"]:
@@ -322,9 +338,15 @@ def load_config(config_path: Path = None) -> PipelineConfig:
         cfg.video_allowed_resolutions = [str(x).strip() for x in vid_cfg["allowed_resolutions"]]
     cfg.video_max_file_size_mb = float(vid_cfg.get("max_file_size_mb", cfg.video_max_file_size_mb))
     cfg.video_strip_audio = bool(vid_cfg.get("strip_audio", cfg.video_strip_audio))
+    cfg.video_export_profile = str(vid_cfg.get("export_profile", cfg.video_export_profile)).strip().lower()
     cfg.video_codec = str(vid_cfg.get("codec", cfg.video_codec))
     cfg.video_pixel_format = str(vid_cfg.get("pixel_format", cfg.video_pixel_format))
     cfg.video_crf = int(vid_cfg.get("crf", cfg.video_crf))
+    cfg.video_target_bitrate_hd_mbps = int(vid_cfg.get("target_bitrate_hd_mbps", cfg.video_target_bitrate_hd_mbps))
+    cfg.video_target_bitrate_4k_mbps = int(vid_cfg.get("target_bitrate_4k_mbps", cfg.video_target_bitrate_4k_mbps))
+    cfg.video_min_bitrate_hd_mbps = float(vid_cfg.get("min_bitrate_hd_mbps", cfg.video_min_bitrate_hd_mbps))
+    cfg.video_min_bitrate_4k_mbps = float(vid_cfg.get("min_bitrate_4k_mbps", cfg.video_min_bitrate_4k_mbps))
+    cfg.video_gop_size = int(vid_cfg.get("gop_size", cfg.video_gop_size))
     cfg.video_preset = str(vid_cfg.get("preset", cfg.video_preset))
     cfg.video_conform_nonstandard_fps = bool(
         vid_cfg.get("conform_nonstandard_fps", cfg.video_conform_nonstandard_fps)

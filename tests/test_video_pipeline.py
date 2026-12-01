@@ -204,37 +204,102 @@ def test_fps_helpers_and_raw_validation_rules():
     r_vert = vp.validate_raw_video({"readable": True, "duration_sec": 8.0, "width": 1080, "height": 1920, "fps": 24.0, "has_audio": False})
     assert r_vert["passed"] is True
 
-    # Verify FFmpeg command enforces -an, libx264, yuv420p, Rec. 709 bt709, crf 18, +faststart
+    # Verify default prores_hq FFmpeg command enforces -an, Apple ProRes 422 HQ (.mov), yuv422p10le, bt709, +faststart
     vp.ffmpeg_bin = Path("/usr/bin/ffmpeg")
-    cmd = vp.build_clean_command(Path("in.mp4"), Path("out.mp4"), target_fps=30)
-    assert "-an" in cmd
-    assert "libx264" in cmd
-    assert "yuv420p" in cmd
-    assert "-colorspace" in cmd and "bt709" in cmd
-    assert "-color_primaries" in cmd
-    assert "-color_trc" in cmd
-    assert "-crf" in cmd and "18" in cmd
-    assert "+faststart" in cmd
-    assert "-r" in cmd and "30" in cmd
+    assert vp.target_output_extension() == ".mov"
+    cmd_pro = vp.build_clean_command(Path("in.mp4"), Path("out.mov"), target_fps=30, probe={"width": 1920, "height": 1080})
+    assert "-an" in cmd_pro
+    assert "prores_ks" in cmd_pro
+    assert "-profile:v" in cmd_pro and "3" in cmd_pro
+    assert "yuv422p10le" in cmd_pro
+    assert "-colorspace" in cmd_pro and "bt709" in cmd_pro
+    assert "-color_primaries" in cmd_pro
+    assert "-color_trc" in cmd_pro
+    assert "+faststart" in cmd_pro
+    assert "-r" in cmd_pro and "30" in cmd_pro
+
+    # Verify h264_adobe profile switches extension & enforces 20M CBR (HD) / 45M CBR (4K)
+    cfg.video_export_profile = "h264_adobe"
+    vp_h264 = VideoProcessor(cfg)
+    vp_h264.ffmpeg_bin = Path("/usr/bin/ffmpeg")
+    assert vp_h264.target_output_extension() == ".mp4"
+    cmd_hd = vp_h264.build_clean_command(Path("in.mp4"), Path("out.mp4"), target_fps=30, probe={"width": 1920, "height": 1080})
+    assert "-an" in cmd_hd
+    assert "libx264" in cmd_hd
+    assert "yuv420p" in cmd_hd
+    assert "-profile:v" in cmd_hd and "high" in cmd_hd
+    assert "-g" in cmd_hd and "24" in cmd_hd
+    assert "-b:v" in cmd_hd and "20M" in cmd_hd
+    assert "-minrate" in cmd_hd and "-maxrate" in cmd_hd
+    assert "nal-hrd=cbr" in cmd_hd
+
+    cmd_4k = vp_h264.build_clean_command(Path("in.mp4"), Path("out.mp4"), probe={"width": 3840, "height": 2160})
+    assert "-b:v" in cmd_4k and "45M" in cmd_4k
+
+    # Verify low-bitrate warning triggers below 14 Mbps on 1080p
+    low_br_res = vp.validate_output_video(
+        Path("clip_ok.mp4"),
+        {
+            "readable": True, "probe_backend": "ffmpeg", "duration_sec": 8.0,
+            "width": 1920, "height": 1080, "resolution": "1920x1080", "fps": 30.0,
+            "has_audio": False, "file_size_mb": 3.0, "video_codec": "h264",
+            "pix_fmt": "yuv420p", "bitrate_mbps": 3.0,
+        },
+    )
+    assert low_br_res["is_valid"] is True
+    assert any("Low bitrate" in w for w in low_br_res["warnings"])
 
 
 def test_real_ffmpeg_clean_and_probe_roundtrip(tmp_path):
+    import subprocess
+
     cfg = load_config(PROJECT_ROOT / "config.yaml")
     vp = VideoProcessor(cfg)
     if not vp.verify_ffmpeg():
         pytest.skip("FFmpeg binary not installed on host")
 
-    src = _make_test_mp4(tmp_path / "raw_src.mp4", width=1920, height=1080, fps=24.0, duration_sec=6.0)
-    dst = tmp_path / "cleaned_out.mp4"
-    ok, msg = vp.clean_video_for_adobe(src, dst)
+    # Generate realistic textured 1080p clip via testsrc2 so ProRes 422 HQ encodes naturally (~65 Mbps)
+    src = tmp_path / "raw_src.mp4"
+    subprocess.run(
+        [
+            str(vp.ffmpeg_bin), "-y", "-f", "lavfi",
+            "-i", "testsrc2=size=1920x1080:rate=24:duration=6",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    src_probe = vp.probe_video(src)
+
+    # 1. Default profile: prores_hq (.mov)
+    dst_mov = tmp_path / "cleaned_out.mov"
+    ok, msg = vp.clean_video_for_adobe(src, dst_mov, probe=src_probe)
     assert ok is True, msg
-    out_probe = vp.probe_video(dst)
+    out_probe = vp.probe_video(dst_mov)
     assert out_probe["readable"] is True
     assert out_probe["probe_backend"] in ("ffprobe", "ffmpeg")
-    assert out_probe["video_codec"] == "h264"
-    assert out_probe["pix_fmt"] == "yuv420p"
+    assert out_probe["video_codec"] == "prores"
+    assert out_probe["pix_fmt"] == "yuv422p10le"
     assert out_probe["has_audio"] is False
-    assert vp.validate_output_video(dst, out_probe)["is_valid"] is True
+    assert out_probe["bitrate_mbps"] >= 15.0
+    val_out = vp.validate_output_video(dst_mov, out_probe)
+    assert val_out["is_valid"] is True
+    assert val_out["warnings"] == []
+
+    # 2. Optional h264_adobe CBR profile (.mp4)
+    cfg.video_export_profile = "h264_adobe"
+    vp_h264 = VideoProcessor(cfg)
+    dst_mp4 = tmp_path / "cleaned_h264.mp4"
+    ok2, msg2 = vp_h264.clean_video_for_adobe(src, dst_mp4, probe=src_probe)
+    assert ok2 is True, msg2
+    out_probe2 = vp_h264.probe_video(dst_mp4)
+    assert out_probe2["video_codec"] == "h264"
+    assert out_probe2["pix_fmt"] == "yuv420p"
+    assert out_probe2["has_audio"] is False
+    assert out_probe2["bitrate_mbps"] >= 15.0
+    val_out2 = vp_h264.validate_output_video(dst_mp4, out_probe2)
+    assert val_out2["is_valid"] is True
+    assert val_out2["warnings"] == []
 
 
 def test_real_mp4_probe_keyframes_filmstrip_and_qa_sheet(tmp_path):
@@ -300,7 +365,7 @@ def test_local_metadata_and_vision_auditor_video_offline(tmp_path):
         video_stats={"orientation": "horizontal", "resolution": "1920x1080", "duration_sec": 8.0},
     )
     assert res["passed"] is True
-    assert res["suggested_filename"].endswith(".mp4")
+    assert res["suggested_filename"].endswith(".mov")
     assert len(res["suggested_filename"]) <= 30
 
 
@@ -362,17 +427,17 @@ def test_coordinator_video_end_to_end_and_mixed_batch_csv(tmp_path):
     assert (batch / "rejected_qa" / "too_short_clip.mp4").exists()
 
     result_dir = batch / "result"
-    assert (result_dir / "navy_silk_wave_01.mp4").exists()
+    assert (result_dir / "navy_silk_wave_01.mov").exists()
     assert (batch / "qa_contact_sheet.jpg").exists()
     assert (batch / "qa_video_contact_sheet.jpg").exists()
 
-    # Verify mixed CSV keeps BOTH the scene JPEG and the video MP4
+    # Verify mixed CSV keeps BOTH the scene JPEG and the video MOV
     csv_path = result_dir / "adobe_stock_metadata.csv"
     assert csv_path.exists()
     with open(csv_path, "r", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     filenames = {r["Filename"] for r in rows}
-    assert "navy_silk_wave_01.mp4" in filenames
+    assert "navy_silk_wave_01.mov" in filenames
     assert "silk_backdrop_still.jpg" in filenames
 
     # Incremental second run should skip already processed video & image
@@ -384,11 +449,11 @@ def test_coordinator_video_end_to_end_and_mixed_batch_csv(tmp_path):
     assert res2["passed"] == 0
     assert res2["skipped"] == 2
 
-    # Uploader discovers pending .mp4 as well as .jpg
+    # Uploader discovers pending .mov/.mp4 as well as .jpg
     uploader = AdobeSFTPUploader(cfg)
     pending = uploader.discover_pending_files(base_dir)
     pending_names = {p.name for p, _ in pending}
-    assert "navy_silk_wave_01.mp4" in pending_names
+    assert "navy_silk_wave_01.mov" in pending_names
 
     # Analytics report counts video_mp4 accurately
     report = generate_portfolio_report(base_dir, log_callback=lambda *_: None)
@@ -416,14 +481,105 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
     cfg.logs_dir = tmp_path / "logs"
 
     with patch("main.FreeTierLLMRouter.available_text_providers", return_value=[]):
-        res = run_research_all_step(cfg, image_count=4, video_count=4)
+        res = run_research_all_step(cfg)
 
-    assert res["image"]["count"] == 4
-    assert res["video"]["count"] == 4
-    assert res["image"]["txt_path"].exists()
-    assert res["image"]["json_path"].exists()
-    assert res["video"]["txt_path"].exists()
-    assert res["video"]["json_path"].exists()
-    assert res["video"]["txt_path"].name.startswith("prompts_video_")
-    assert not res["image"]["txt_path"].name.startswith("prompts_video_")
+    assert res["events_count"] == 5
+    assert res["count"] == 45
+    assert sum(len(ev["scene"]) for ev in res["events"]) == 15
+    assert sum(len(ev["isolated"]) for ev in res["events"]) == 15
+    assert sum(len(ev["video"]) for ev in res["events"]) == 15
+    assert res["txt_path"].exists()
+    assert res["json_path"].exists()
+    # Strictly ONE unified .txt and ONE .json file created
+    assert len(list(cfg.prompts_dir.glob("prompts_*.txt"))) == 1
+    assert len(list(cfg.prompts_dir.glob("prompts_*.json"))) == 1
+    for ev in res["events"]:
+        assert len(ev["scene"]) == 3
+        assert len(ev["isolated"]) == 3
+        assert len(ev["video"]) == 3
+
+
+def test_global_events_catalog_edge_safe_and_complete():
+    from src.pipeline.global_events import GLOBAL_EVENTS_CATALOG
+    from src.pipeline.prompt_library import assess_isolation_risk
+
+    covered_months = set()
+    for ev in GLOBAL_EVENTS_CATALOG:
+        covered_months.add(ev["month"])
+        assert len(ev["scene_seeds"]) == 3
+        assert len(ev["isolated_seeds"]) == 3
+        assert len(ev["video_seeds"]) == 3
+        for iso in ev["isolated_seeds"]:
+            assert assess_isolation_risk(iso) == [], f"Edge-risk in {ev['event_id']}: {iso}"
+
+    assert covered_months == set(range(1, 13))
+
+
+def test_daily_global_events_never_repeat_across_5_days(tmp_path):
+    from datetime import timedelta
+
+    router = FreeTierLLMRouter()
+    router.gemini_key = ""
+    router.groq_key = ""
+    router.mistral_key = ""
+    router.openrouter_key = ""
+    researcher = HighDemandResearcher(llm_router=router)
+
+    seen_event_ids = []
+    start_day = date(2026, 12, 1)
+    for offset in range(5):
+        day_dir = tmp_path / f"day_{offset}"
+        # Share the same prompts_dir across consecutive days (just like real daily usage)
+        res = researcher.run_unified_event_research(
+            output_dir=tmp_path,
+            events_count=5,
+            per_type_count=3,
+            today=start_day + timedelta(days=offset),
+            log_callback=lambda *_: None,
+        )
+        assert res["events_count"] == 5
+        assert res["count"] == 45
+        for ev in res["events"]:
+            seen_event_ids.append(ev["event_id"])
+            assert len(ev["scene"]) == 3
+            assert len(ev["isolated"]) == 3
+            assert len(ev["video"]) == 3
+        day_dir.mkdir(exist_ok=True)
+
+    assert len(seen_event_ids) == 25
+    assert len(set(seen_event_ids)) == 25
+
+
+def test_niche_spotlight_lunar_new_year_2027_3_3_3(tmp_path):
+    router = FreeTierLLMRouter()
+    router.gemini_key = ""
+    router.groq_key = ""
+    router.mistral_key = ""
+    router.openrouter_key = ""
+    researcher = HighDemandResearcher(llm_router=router)
+
+    res = researcher.run_unified_event_research(
+        output_dir=tmp_path,
+        events_count=1,
+        per_type_count=3,
+        niche_focus="Lunar Chinese New Year 2027",
+        today=date(2026, 12, 1),
+        log_callback=lambda *_: None,
+    )
+    assert res["events_count"] == 1
+    assert res["count"] == 9
+    ev = res["events"][0]
+    assert "Lunar Chinese New Year 2027" in ev["name"]
+    assert "Goat" in ev["name"]
+    assert len(ev["scene"]) == 3
+    assert len(ev["isolated"]) == 3
+    assert len(ev["video"]) == 3
+
+    txt_content = res["txt_path"].read_text(encoding="utf-8")
+    assert "PART A: 3 FULL-SCENE" in txt_content
+    assert "PART B: 3 EDGE-SAFE ISOLATED" in txt_content
+    assert "PART C: 3 GOOGLE FLOW (VEO) VIDEOS" in txt_content
+    for p in res["prompts"]:
+        assert len(p["suggested_filename"]) <= 30
+
 

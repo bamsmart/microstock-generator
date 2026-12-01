@@ -95,8 +95,8 @@ Adobe Stock **automatically extracts the frame at `t = 5.0s`** as the search pre
 | **Audio Track** | **Zero audio streams** (completely silent) | FFmpeg `-map 0:v:0 -an` strips native Veo audio completely |
 | **Resolution** | Exact `1920x1080`, `2048x1080`, `3840x2160`, `4096x2160`, `4096x2304`, `1080x1920`, `2160x3840`, `2160x4096`, or `2304x4096` | Rejects `720p` or non-standard aspect dimensions |
 | **Frame Rate (FPS)** | Strictly `24` (`23.976`), `25`, `30` (`29.97`), `50`, or `60` (`59.94`) — **NO 48 fps** | Conforms non-standard FPS (e.g., 48 -> 30 fps) or rejects |
-| **Codec & Color** | H.264 MP4 (`libx264`, `yuv420p`, Rec. 709 `bt709`, `-crf 18`, `+faststart`) or ProRes MOV | Re-encoded cleanly via `VideoProcessor.clean_video_for_adobe` |
-| **File Size & Name** | `<= 3.9 GB` and `<= 30` chars filename (ASCII snake_case `.mp4`) | Sanitized & auto-named from Step 1 prompt pack |
+| **Codec & Color** | Apple ProRes 422 HQ (`.mov`, `yuv422p10le`, Rec. 709 `bt709`, `+faststart`) or H.264 MP4 (`20 Mbps` HD / `45 Mbps` 4K, `yuv420p`) | `prores_hq` (default) or `h264_adobe` CBR bitrate floor prevents low-size / macroblocking rejections |
+| **File Size & Name** | `<= 3.9 GB` and `<= 30` chars filename (ASCII snake_case `.mov`/`.mp4`) | Sanitized & auto-named from Step 1 prompt pack |
 | **5th-Second Frame** | Sharp, artifact-free visual at `t = 5.0s` | Extracted, scored (`blur_effect`, `noise_sigma`), audited by Vision QC & `qa_video_contact_sheet.jpg` |
 | **Portal Disclosure** | Mandatory **"Created using generative AI tools"** checkbox | Printed in submission checklist + tracked in `adobe_stock_metadata.csv` |
 
@@ -104,7 +104,7 @@ Adobe Stock **automatically extracts the frame at `t = 5.0s`** as the search pre
 
 ## 5. 3-Tier Video SEO Metadata Formula
 
-- **Filename**: ASCII `snake_case`, `<= 30` chars including `.mp4` (e.g., `navy_silk_wave_loop_01.mp4`).
+- **Filename**: ASCII `snake_case`, `<= 30` chars including `.mov`/`.mp4` (e.g., `navy_silk_wave_loop_01.mov`).
 - **Title**: `<= 70` chars, plain English phrase, **zero commas**, zero AI buzzwords/brands:
   `[Camera/Motion] + [Exact Visual Subject & Color/Material] + [Action/Mood] + [Use/Background]`
   - Example: `Slow flowing navy blue silk waves abstract corporate motion background`
@@ -121,7 +121,8 @@ Adobe Stock **automatically extracts the frame at `t = 5.0s`** as the search pre
 
 ```bash
 # 1-Click Step 1 (double-click Step1_Research_Prompts.command or run):
-./run.sh --research-all
+./run.sh --research-all                                        # 2 Global Events/day x (3 Scene + 3 Isolated + 3 Video) in 1 file
+./run.sh --research-all --niche "Lunar Chinese New Year 2027"  # 1 focused Event x (3 Scene + 3 Isolated + 3 Video) in 1 file
 
 # Or target Video-only prompts by category / niche:
 ./run.sh --research-video --count 10

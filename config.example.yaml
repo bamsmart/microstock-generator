@@ -100,6 +100,11 @@ research:
   horizon_min_days: 90
   horizon_max_days: 120
   history_retention_days: 120
+  events_per_day: 5
+  prompts_per_type_per_event: 3
+  event_cooldown_days: 45
+  event_horizon_min_days: 45
+  event_horizon_max_days: 150
 
 logging:
   logs_dir: "logs"
@@ -119,9 +124,15 @@ video:
   allowed_resolutions: ["1920x1080", "2048x1080", "3840x2160", "4096x2160", "4096x2304", "1080x1920", "2160x3840", "2160x4096", "2304x4096"]
   max_file_size_mb: 3900.0
   strip_audio: true
+  export_profile: "prores_hq"
   codec: "libx264"
   pixel_format: "yuv420p"
   crf: 18
+  target_bitrate_hd_mbps: 20
+  target_bitrate_4k_mbps: 45
+  min_bitrate_hd_mbps: 14.0
+  min_bitrate_4k_mbps: 30.0
+  gop_size: 24
   preset: "medium"
   conform_nonstandard_fps: true
   thumbnail_check_sec: 5.0

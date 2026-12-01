@@ -20,12 +20,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .compliance import FORBIDDEN_KEYWORDS, lint_commercial_prompt, lint_video_prompt, sanitize_filename
+from .global_events import EventHistory, daily_trend_regions, select_daily_global_events
 from .llm_router import FreeTierLLMRouter, build_ssl_context
 from .prompt_history import PromptHistory
 from .prompt_library import (
+    ISOLATED_VARIANTS,
     NEGATIVE_PROMPT_ISOLATED,
     NEGATIVE_PROMPT_SCENE,
+    SCENE_VARIANTS,
     assess_isolation_risk,
+    build_offline_isolated_prompt,
+    build_offline_scene_prompt,
     daily_niche_rotation,
     generate_offline_candidates,
 )
@@ -897,6 +902,542 @@ class HighDemandResearcher:
                 "----------------------------------------------------------------------",
                 "",
             ])
+
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+    def run_unified_event_research(
+        self,
+        output_dir: Path,
+        events_count: int = 5,
+        per_type_count: int = 3,
+        niche_focus: Optional[str] = None,
+        video_category: str = "all",
+        horizon_days_min: int = 45,
+        horizon_days_max: int = 150,
+        history_retention_days: int = 120,
+        event_cooldown_days: int = 45,
+        today: Optional[date] = None,
+        log_callback=print,
+    ) -> Dict[str, Any]:
+        """
+        1-Click Unified Step 1 Global Event Research:
+        Rotates global seasonal/cultural/commercial events daily (tracked in event_history.json),
+        queries rotating global Google Trends regions, and exports ONE single unified .txt & .json
+        containing `per_type_count` Scene (3:2) + `per_type_count` Isolated (1:1) +
+        `per_type_count` Google Flow Video (16:9 / 9:16) prompts for EVERY selected event.
+        """
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        ref_today = today or date.today()
+        events_count = max(1, int(events_count))
+        per_type_count = max(1, int(per_type_count))
+
+        history = PromptHistory(
+            output_dir / "prompt_history.json",
+            retention_days=history_retention_days,
+        )
+        event_history = EventHistory(
+            output_dir / "event_history.json",
+            cooldown_days=event_cooldown_days,
+        )
+
+        start_target = ref_today + timedelta(days=horizon_days_min)
+        end_target = ref_today + timedelta(days=horizon_days_max)
+        window_label = f"{start_target.strftime('%b %Y')} - {end_target.strftime('%b %Y')}"
+
+        selected_events = select_daily_global_events(
+            count=events_count,
+            history=event_history,
+            today=ref_today,
+            horizon_min_days=horizon_days_min,
+            horizon_max_days=horizon_days_max,
+            niche_focus=niche_focus,
+        )
+
+        regions = daily_trend_regions(today=ref_today, n=2)
+        log_callback(
+            f"🌍 Global Event Window (H-{horizon_days_min} to H-{horizon_days_max}): {window_label}"
+        )
+        log_callback(
+            f"🛡️  Event Cooldown Memory : {len(event_history.entries)} recent event(s) tracked ({event_cooldown_days}-day rotation)"
+        )
+        log_callback(f"🎯 Today's Global Events  : {len(selected_events)} event(s) x ({per_type_count} Scene + {per_type_count} Isolated + {per_type_count} Flow Video)")
+        for ev in selected_events:
+            log_callback(f"   • {ev['name']} [{ev['region']} | {ev['category']}]")
+
+        log_callback(f"\n🌐 Fetching live Global Google Trends RSS ({', '.join(regions)})...")
+        live_trends: List[str] = []
+        for geo in regions:
+            for item in fetch_google_trends_rss(geo=geo, max_items=6):
+                if item not in live_trends:
+                    live_trends.append(item)
+        if live_trends:
+            log_callback(f"   ✅ Fetched {len(live_trends)} global trend signals: {', '.join(live_trends[:6])}...")
+        else:
+            log_callback("   ℹ️ Live RSS unavailable/offline — using Global Event Catalog + 120-Day Anti-Repeat Engine.")
+
+        cat_filter = (video_category or "all").strip().lower()
+        if cat_filter not in VIDEO_CATEGORIES:
+            cat_filter = "all"
+
+        recent_avoid = history.recent_subjects(limit=60)
+        has_llm = bool(self.llm.available_text_providers())
+        providers_used: List[str] = []
+        session_entries: List[Dict[str, Any]] = []
+        all_prompts: List[Dict[str, Any]] = []
+        events_out: List[Dict[str, Any]] = []
+        rotation_seed = ref_today.toordinal()
+
+        for ev_idx, ev in enumerate(selected_events, start=1):
+            ev_name = ev["name"]
+            ev_slug = ev["folder_slug"]
+            ev_buyer = ev["buyer"]
+
+            ev_scene: List[Dict[str, Any]] = []
+            ev_isolated: List[Dict[str, Any]] = []
+            ev_video: List[Dict[str, Any]] = []
+
+            if has_llm:
+                log_callback(
+                    f"\n🤖 [{ev_idx}/{len(selected_events)}] Synthesizing {per_type_count}+{per_type_count}+{per_type_count} prompts for '{ev_name}'..."
+                )
+                system_prompt = (
+                    "You are a Top-1% Adobe Stock Creative Director & Google Flow (Veo) Video Prompt Engineer. "
+                    "For ONE specific Global Event, generate commercial-grade AI prompts that pass Adobe Stock "
+                    "Image & Video moderation on the first try.\n"
+                    "MANDATORY ADOBE STOCK RULES:\n"
+                    "1. ZERO IP/LEGAL/RELEASE RISK: Never mention brands, logos, trademarks, protected landmarks, "
+                    "recognizable faces, or living/deceased artists ('in the style of ...').\n"
+                    "2. ZERO BUZZWORDS/TEXT: Never use '8k', '4k', 'hd', 'photorealistic', 'hyperrealistic', "
+                    "'unreal engine', 'octane render', 'masterpiece', 'award winning'. Always include 'no text, no logos, no watermarks'.\n"
+                    "3. SCENE (3:2): Authentic materials, natural daylight, 50mm lens, generous clean copy space.\n"
+                    "4. ISOLATED (1:1): Solid OPAQUE high-contrast object ONLY (no glass, ice, droplets, steam, smoke, fur, "
+                    "feathers, lace, glitter, watercolor); '#FFFFFF' pure white seamless background, zero gradient/vignette, "
+                    "100mm macro f/11, centered with 12% margin, no drop/cast shadows.\n"
+                    "5. VIDEO (Google Flow / Veo): Smooth steady camera (locked tripod, ultra-slow dolly, gentle pan, steady aerial), "
+                    "never whip pan/shaky/fast cuts; keep t=5.0s thumbnail frame sharp and clear. If vfx_overlay, use solid '#000000' black background.\n"
+                    "Respond ONLY in valid JSON with key 'prompts' containing objects:\n"
+                    '{"prompts": [{"asset_type": "scene"|"isolated"|"video", '
+                    '"video_category": "motion_bg"|"vfx_overlay"|"seasonal_video"|"podium_video"|"macro_aerial"|"vertical_broll", '
+                    '"aspect_ratio": "3:2"|"1:1"|"16:9"|"9:16", "subject": "concise 3-6 words", '
+                    '"camera_motion": "...", "blend_mode": "Normal"|"Screen / Add", '
+                    '"filename_slug": "short_snake_case_01", "prompt": "..."}]}'
+                )
+                trend_summary = ", ".join(live_trends[:8]) if live_trends else "N/A"
+                avoid_line = (
+                    "DO NOT REPEAT these previously generated subjects:\n" + "; ".join(recent_avoid) + "\n"
+                    if recent_avoid else ""
+                )
+                vid_rule = (
+                    f"For video prompts, use video_category='{cat_filter}'."
+                    if cat_filter != "all"
+                    else "For the 3 video prompts, vary formats (e.g. seasonal_video/motion_bg 16:9, vfx_overlay #000000 or podium_video 16:9, and vertical_broll 9:16)."
+                )
+                user_prompt = (
+                    f"GLOBAL EVENT: {ev_name}\n"
+                    f"Region & Category: {ev['region']} | {ev['category']}\n"
+                    f"Target Buyers: {ev_buyer}\n"
+                    f"Global Trend Signals ({', '.join(regions)}): {trend_summary}\n"
+                    f"{vid_rule}\n"
+                    f"{avoid_line}"
+                    f"Generate EXACTLY {per_type_count} 'scene' prompts, {per_type_count} 'isolated' prompts, "
+                    f"and {per_type_count} 'video' prompts — ALL strictly tailored to '{ev_name}', "
+                    "each with a distinct angle, object, or motion."
+                )
+
+                data, p_used = self.llm.generate_json_text(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    log_callback=log_callback,
+                )
+
+                if data and isinstance(data.get("prompts"), list):
+                    if p_used and p_used not in providers_used:
+                        providers_used.append(p_used)
+                    for item in data["prompts"]:
+                        if not isinstance(item, dict) or not item.get("prompt"):
+                            continue
+                        a_type = str(item.get("asset_type", "")).strip().lower()
+                        if a_type not in ("scene", "isolated", "video"):
+                            continue
+                        raw_prompt = str(item["prompt"]).strip()
+                        subject = str(item.get("subject") or ev_name).strip()
+
+                        if a_type == "scene":
+                            if len(ev_scene) >= per_type_count:
+                                continue
+                            if history.is_duplicate(subject, ev_name, raw_prompt, "scene", extra_pool=session_entries):
+                                continue
+                            idx_n = len(ev_scene) + 1
+                            raw_slug = str(item.get("filename_slug", "")).strip() or f"{ev_slug}_scn_{idx_n:02d}"
+                            entry = {
+                                "event_id": ev["event_id"],
+                                "event_name": ev_name,
+                                "event_region": ev["region"],
+                                "asset_type": "scene",
+                                "aspect_ratio": "3:2",
+                                "subject": subject,
+                                "theme": ev_name,
+                                "buyer": ev_buyer,
+                                "folder_slug": ev_slug,
+                                "suggested_filename": sanitize_filename(raw_slug, ext=".jpg", max_len=30),
+                                "prompt": _clean_prompt_forbidden(raw_prompt, asset_type="scene"),
+                                "negative_prompt": NEGATIVE_PROMPT_SCENE,
+                            }
+                            ev_scene.append(entry)
+                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "scene"))
+
+                        elif a_type == "isolated":
+                            if len(ev_isolated) >= per_type_count:
+                                continue
+                            if assess_isolation_risk(f"{subject} {raw_prompt}"):
+                                continue
+                            if history.is_duplicate(subject, ev_name, raw_prompt, "isolated", extra_pool=session_entries):
+                                continue
+                            idx_n = len(ev_isolated) + 1
+                            raw_slug = str(item.get("filename_slug", "")).strip() or f"{ev_slug}_iso_{idx_n:02d}"
+                            entry = {
+                                "event_id": ev["event_id"],
+                                "event_name": ev_name,
+                                "event_region": ev["region"],
+                                "asset_type": "isolated",
+                                "aspect_ratio": "1:1",
+                                "subject": subject,
+                                "theme": ev_name,
+                                "buyer": ev_buyer,
+                                "folder_slug": ev_slug,
+                                "suggested_filename": sanitize_filename(raw_slug, ext=".png", max_len=30),
+                                "prompt": _clean_prompt_forbidden(raw_prompt, asset_type="isolated"),
+                                "negative_prompt": NEGATIVE_PROMPT_ISOLATED,
+                            }
+                            ev_isolated.append(entry)
+                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "isolated"))
+
+                        else:
+                            if len(ev_video) >= per_type_count:
+                                continue
+                            vcat = str(item.get("video_category", "seasonal_video")).strip().lower()
+                            if vcat not in VIDEO_CATEGORIES:
+                                vcat = "seasonal_video"
+                            if cat_filter != "all":
+                                vcat = cat_filter
+                            if history.is_duplicate(subject, ev_name, raw_prompt, f"video:{vcat}", extra_pool=session_entries):
+                                continue
+                            cat_meta = VIDEO_CATEGORIES[vcat]
+                            ar = "9:16" if vcat == "vertical_broll" else str(item.get("aspect_ratio") or cat_meta["aspect_ratio"])
+                            if ar not in ("16:9", "9:16"):
+                                ar = cat_meta["aspect_ratio"]
+                            idx_n = len(ev_video) + 1
+                            raw_slug = str(item.get("filename_slug", "")).strip() or f"{ev_slug}_vid_{idx_n:02d}"
+                            cleaned_v, _ = lint_video_prompt(raw_prompt, video_category=vcat)
+                            entry = {
+                                "event_id": ev["event_id"],
+                                "event_name": ev_name,
+                                "event_region": ev["region"],
+                                "asset_type": "video",
+                                "video_category": vcat,
+                                "category_label": cat_meta["label"],
+                                "aspect_ratio": ar,
+                                "blend_mode": str(item.get("blend_mode") or cat_meta["blend_mode"]).strip(),
+                                "recommended_duration": cat_meta["target_duration"],
+                                "camera_motion": str(item.get("camera_motion") or "Slow smooth steady motion").strip(),
+                                "subject": subject,
+                                "theme": ev_name,
+                                "buyer": ev_buyer,
+                                "folder_slug": ev_slug,
+                                "suggested_filename": sanitize_filename(raw_slug, ext=".mp4", max_len=30),
+                                "prompt": cleaned_v,
+                                "negative_prompt": VIDEO_NEGATIVE_HINTS.get(vcat, VIDEO_NEGATIVE_HINTS["motion_bg"]),
+                            }
+                            ev_video.append(entry)
+                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, f"video:{vcat}"))
+
+            # Top up / offline-generate remaining slots cleanly from this event's 3-3-3 blueprints
+            # 1) Scene slots
+            scene_seeds = list(ev.get("scene_seeds", []))
+            for s_idx in range(per_type_count * 3):
+                if len(ev_scene) >= per_type_count:
+                    break
+                if not scene_seeds:
+                    break
+                seed_subj = scene_seeds[s_idx % len(scene_seeds)]
+                v_code, v_text = SCENE_VARIANTS[(s_idx + rotation_seed) % len(SCENE_VARIANTS)]
+                raw_p = build_offline_scene_prompt(seed_subj, v_text)
+                v_key = f"ev:{ev['event_id']}:scene:{s_idx % len(scene_seeds)}:{v_code}"
+                if s_idx < len(scene_seeds) or not history.is_duplicate(
+                    seed_subj, ev_name, raw_p, "scene", variant_key=v_key, extra_pool=session_entries
+                ):
+                    if any(x["subject"] == seed_subj and v_text in x["prompt"] for x in ev_scene):
+                        continue
+                    slot_n = len(ev_scene) + 1
+                    ev_scene.append({
+                        "event_id": ev["event_id"],
+                        "event_name": ev_name,
+                        "event_region": ev["region"],
+                        "asset_type": "scene",
+                        "aspect_ratio": "3:2",
+                        "subject": seed_subj,
+                        "theme": ev_name,
+                        "buyer": ev_buyer,
+                        "folder_slug": ev_slug,
+                        "suggested_filename": sanitize_filename(f"{ev_slug}_scn_{slot_n:02d}", ext=".jpg", max_len=30),
+                        "prompt": _clean_prompt_forbidden(raw_p, asset_type="scene"),
+                        "negative_prompt": NEGATIVE_PROMPT_SCENE,
+                    })
+                    session_entries.append(history.make_entry(seed_subj, ev_name, raw_p, "scene", variant_key=v_key))
+
+            # 2) Isolated slots (strictly opaque & edge-safe)
+            iso_seeds = list(ev.get("isolated_seeds", []))
+            for i_idx in range(per_type_count * 3):
+                if len(ev_isolated) >= per_type_count:
+                    break
+                if not iso_seeds:
+                    break
+                seed_subj = iso_seeds[i_idx % len(iso_seeds)]
+                v_code, v_text = ISOLATED_VARIANTS[(i_idx + rotation_seed) % len(ISOLATED_VARIANTS)]
+                raw_p = build_offline_isolated_prompt(seed_subj, v_text)
+                v_key = f"ev:{ev['event_id']}:iso:{i_idx % len(iso_seeds)}:{v_code}"
+                if i_idx < len(iso_seeds) or not history.is_duplicate(
+                    seed_subj, ev_name, raw_p, "isolated", variant_key=v_key, extra_pool=session_entries
+                ):
+                    if any(x["subject"] == seed_subj and v_text in x["prompt"] for x in ev_isolated):
+                        continue
+                    slot_n = len(ev_isolated) + 1
+                    ev_isolated.append({
+                        "event_id": ev["event_id"],
+                        "event_name": ev_name,
+                        "event_region": ev["region"],
+                        "asset_type": "isolated",
+                        "aspect_ratio": "1:1",
+                        "subject": seed_subj,
+                        "theme": ev_name,
+                        "buyer": ev_buyer,
+                        "folder_slug": ev_slug,
+                        "suggested_filename": sanitize_filename(f"{ev_slug}_iso_{slot_n:02d}", ext=".png", max_len=30),
+                        "prompt": _clean_prompt_forbidden(raw_p, asset_type="isolated"),
+                        "negative_prompt": NEGATIVE_PROMPT_ISOLATED,
+                    })
+                    session_entries.append(history.make_entry(seed_subj, ev_name, raw_p, "isolated", variant_key=v_key))
+
+            # 3) Video slots (Google Flow / Veo)
+            vid_seeds = list(ev.get("video_seeds", []))
+            for v_idx in range(per_type_count * 3):
+                if len(ev_video) >= per_type_count:
+                    break
+                if not vid_seeds:
+                    break
+                vs = vid_seeds[v_idx % len(vid_seeds)]
+                vcat = cat_filter if cat_filter != "all" else vs["video_category"]
+                cat_meta = VIDEO_CATEGORIES[vcat]
+                ar = "9:16" if vcat == "vertical_broll" else vs["aspect_ratio"]
+                raw_p = vs["core_prompt"]
+                v_key = f"ev:{ev['event_id']}:vid:{v_idx % len(vid_seeds)}"
+                if v_idx < len(vid_seeds) or not history.is_duplicate(
+                    vs["subject"], ev_name, raw_p, f"video:{vcat}", variant_key=v_key, extra_pool=session_entries
+                ):
+                    if any(x["subject"] == vs["subject"] for x in ev_video) and v_idx < len(vid_seeds):
+                        continue
+                    slot_n = len(ev_video) + 1
+                    cleaned_v, _ = lint_video_prompt(raw_p, video_category=vcat)
+                    ev_video.append({
+                        "event_id": ev["event_id"],
+                        "event_name": ev_name,
+                        "event_region": ev["region"],
+                        "asset_type": "video",
+                        "video_category": vcat,
+                        "category_label": cat_meta["label"],
+                        "aspect_ratio": ar,
+                        "blend_mode": vs["blend_mode"],
+                        "recommended_duration": cat_meta["target_duration"],
+                        "camera_motion": vs["camera_motion"],
+                        "subject": vs["subject"],
+                        "theme": ev_name,
+                        "buyer": ev_buyer,
+                        "folder_slug": ev_slug,
+                        "suggested_filename": sanitize_filename(f"{ev_slug}_vid_{slot_n:02d}", ext=".mp4", max_len=30),
+                        "prompt": cleaned_v,
+                        "negative_prompt": VIDEO_NEGATIVE_HINTS.get(vcat, VIDEO_NEGATIVE_HINTS["motion_bg"]),
+                    })
+                    session_entries.append(
+                        history.make_entry(vs["subject"], ev_name, raw_p, f"video:{vcat}", variant_key=v_key)
+                    )
+
+            event_history.record(ev["event_id"], ev_name)
+            ev_bundle = {
+                "event_id": ev["event_id"],
+                "name": ev_name,
+                "region": ev["region"],
+                "category": ev["category"],
+                "buyer": ev_buyer,
+                "folder_slug": ev_slug,
+                "scene": ev_scene,
+                "isolated": ev_isolated,
+                "video": ev_video,
+            }
+            events_out.append(ev_bundle)
+            all_prompts.extend(ev_scene)
+            all_prompts.extend(ev_isolated)
+            all_prompts.extend(ev_video)
+
+        for hist_entry in session_entries:
+            history.add(hist_entry)
+        history.save()
+        event_history.save()
+
+        provider_label = ", ".join(providers_used) if providers_used else "global_event_catalog"
+        ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        txt_path = output_dir / f"prompts_{ts}.txt"
+        json_path = output_dir / f"prompts_{ts}.json"
+
+        self._write_unified_event_txt(
+            txt_path=txt_path,
+            events_out=events_out,
+            window_label=window_label,
+            horizon_min=horizon_days_min,
+            horizon_max=horizon_days_max,
+            regions=regions,
+            live_trends=live_trends,
+            history_count=len(history.entries),
+            event_history_count=len(event_history.entries),
+            event_cooldown_days=event_cooldown_days,
+            provider=provider_label,
+            niche_focus=niche_focus,
+            per_type_count=per_type_count,
+        )
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "generated_at": datetime.now().isoformat(),
+                    "mode": "unified_event",
+                    "target_window": window_label,
+                    "horizon_days": [horizon_days_min, horizon_days_max],
+                    "trend_regions": regions,
+                    "live_trends": live_trends[:10],
+                    "provider": provider_label,
+                    "niche_focus": niche_focus,
+                    "events_count": len(events_out),
+                    "per_type_count": per_type_count,
+                    "events": events_out,
+                    "prompts": all_prompts,
+                },
+                f,
+                indent=2,
+                ensure_ascii=False,
+            )
+
+        log_callback(f"\n📝 Unified Single-File Prompt Pack : {txt_path}")
+        log_callback(f"📦 Structured JSON Backup          : {json_path}")
+        log_callback(f"🛡️  Event Rotation Memory           : {event_history.path} ({len(event_history.entries)} tracked)")
+
+        return {
+            "count": len(all_prompts),
+            "events_count": len(events_out),
+            "events": events_out,
+            "provider": provider_label,
+            "target_window": window_label,
+            "trend_regions": regions,
+            "txt_path": txt_path,
+            "json_path": json_path,
+            "history_path": history.path,
+            "event_history_path": event_history.path,
+            "prompts": all_prompts,
+        }
+
+    @staticmethod
+    def _write_unified_event_txt(
+        txt_path: Path,
+        events_out: List[Dict[str, Any]],
+        window_label: str,
+        horizon_min: int,
+        horizon_max: int,
+        regions: List[str],
+        live_trends: List[str],
+        history_count: int,
+        event_history_count: int,
+        event_cooldown_days: int,
+        provider: str,
+        niche_focus: Optional[str],
+        per_type_count: int,
+    ):
+        total_prompts = sum(len(e["scene"]) + len(e["isolated"]) + len(e["video"]) for e in events_out)
+        event_names = " | ".join(e["name"] for e in events_out)
+        lines = [
+            "======================================================================",
+            " UNIFIED DAILY GLOBAL EVENT MICROSTOCK PROMPT PACK (1-FILE 3-3-3)",
+            f" Generated       : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f" Buyer Window    : {window_label} (H-{horizon_min} to H-{horizon_max})",
+            f" Global Trends   : {', '.join(regions)} -> {', '.join(live_trends[:5]) if live_trends else 'Catalog Rotation'}",
+            f" Today's Events  : {event_names}",
+            f" Structure       : {len(events_out)} Event(s) x ({per_type_count} Scene + {per_type_count} Isolated + {per_type_count} Flow Video) = {total_prompts} Prompts",
+            f" Anti-Repeat     : {event_history_count} events ({event_cooldown_days}d cooldown) | {history_count} subjects (120d memory)",
+            f" Engine          : {provider}",
+            f" Niche Focus     : {niche_focus or 'Auto Daily Global Event Rotation'}",
+            "======================================================================",
+            "",
+            "1-CLICK HYBRID WORKFLOW:",
+            " 1. Copy SCENE (3:2) & ISOLATED (1:1) prompts into your image generator.",
+            " 2. Copy GOOGLE FLOW VIDEO (16:9 / 9:16) prompts into Google Flow (Veo) -> 8s -> upscale 1080p/4K.",
+            " 3. Save ALL outputs (.jpg/.png/.mp4) into: ~/Desktop/microstock_generator/<folder_slug>/raw/",
+            " 4. Double-click Step2_Process_And_Metadata.command -> auto-renames, strips audio, Vision QC & CSV!",
+            "",
+        ]
+
+        for ev_num, ev in enumerate(events_out, start=1):
+            lines.extend([
+                "######################################################################",
+                f" EVENT {ev_num}: {ev['name'].upper()}",
+                f" Region: {ev['region']} | Category: {ev['category']} | Batch: {ev['folder_slug']}/raw/",
+                f" Buyers: {ev['buyer']}",
+                "######################################################################",
+                "",
+                f"--- PART A: {len(ev['scene'])} FULL-SCENE COMMERCIAL JPEGs (Aspect Ratio 3:2) ---",
+                "",
+            ])
+            for i, p in enumerate(ev["scene"], start=1):
+                lines.extend([
+                    f"[S{i:02d}] {p['subject']}",
+                    f"Suggested File  : {p['suggested_filename']}  (Batch: {p['folder_slug']}/raw/)",
+                    f"Aspect Ratio    : {p['aspect_ratio']}",
+                    "PROMPT (COPY BELOW):",
+                    p["prompt"],
+                    f"NEGATIVE PROMPT : {p['negative_prompt']}",
+                    "----------------------------------------------------------------------",
+                    "",
+                ])
+
+            lines.extend([
+                f"--- PART B: {len(ev['isolated'])} EDGE-SAFE ISOLATED PNGs (Aspect Ratio 1:1) ---",
+                "",
+            ])
+            for i, p in enumerate(ev["isolated"], start=1):
+                lines.extend([
+                    f"[I{i:02d}] {p['subject']}",
+                    f"Suggested File  : {p['suggested_filename']}  (Batch: {p['folder_slug']}/raw/)",
+                    f"Aspect Ratio    : {p['aspect_ratio']}",
+                    "PROMPT (COPY BELOW):",
+                    p["prompt"],
+                    f"NEGATIVE PROMPT : {p['negative_prompt']}",
+                    "----------------------------------------------------------------------",
+                    "",
+                ])
+
+            lines.extend([
+                f"--- PART C: {len(ev['video'])} GOOGLE FLOW (VEO) VIDEOS (1080p/4K, Zero Audio) ---",
+                "",
+            ])
+            for i, p in enumerate(ev["video"], start=1):
+                lines.extend([
+                    f"[V{i:02d}] {p['subject']}  [{p.get('video_category', 'seasonal_video').upper()}]",
+                    f"Flow Settings   : Aspect={p['aspect_ratio']} | Duration={p.get('recommended_duration', '8s')} | Camera={p.get('camera_motion', 'Steady')}",
+                    f"Blend / Utility : {p.get('blend_mode', 'Normal')}",
+                    f"Suggested File  : {p['suggested_filename']}  (Batch: {p['folder_slug']}/raw/)",
+                    "PROMPT (COPY TO GOOGLE FLOW):",
+                    p["prompt"],
+                    f"AVOID / EXCLUDE : {p['negative_prompt']}",
+                    "----------------------------------------------------------------------",
+                    "",
+                ])
 
         with open(txt_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))

@@ -185,12 +185,33 @@ class VideoProcessor:
             return "FFmpeg not found. Install via winget: winget install Gyan.FFmpeg"
         return "FFmpeg not found. Install via package manager: sudo apt install ffmpeg"
 
+    def target_output_extension(self) -> str:
+        """Return '.mov' for Apple ProRes HQ export profile or '.mp4' for H.264 profiles."""
+        if str(getattr(self.config, "video_export_profile", "prores_hq")).lower() == "prores_hq":
+            return ".mov"
+        return ".mp4"
+
+    def resolve_target_bitrate_mbps(self, probe: Optional[Dict[str, Any]] = None) -> int:
+        """Return Adobe Stock target bitrate: 45 Mbps for 4K/UHD, 20 Mbps for 1080p/2K."""
+        w = int((probe or {}).get("width") or 0)
+        h = int((probe or {}).get("height") or 0)
+        if max(w, h) >= 3840:
+            return int(getattr(self.config, "video_target_bitrate_4k_mbps", 45))
+        return int(getattr(self.config, "video_target_bitrate_hd_mbps", 20))
+
+    @staticmethod
+    def _estimate_bitrate_mbps(size_bytes: int, duration_sec: float) -> float:
+        if size_bytes <= 0 or duration_sec <= 0:
+            return 0.0
+        return round((size_bytes * 8.0) / (duration_sec * 1_000_000.0), 2)
+
     def probe_video(self, video_path: Path) -> Dict[str, Any]:
-        """Inspect video stream metadata via ffprobe (primary) or OpenCV VideoCapture (fallback)."""
+        """Inspect video stream metadata via ffprobe (primary), ffmpeg -i, or OpenCV VideoCapture."""
         if not video_path.exists() or not video_path.is_file():
             return {"readable": False, "error": f"File not found: {video_path}"}
 
-        file_size_mb = round(video_path.stat().st_size / (1024 * 1024), 2)
+        size_bytes = video_path.stat().st_size
+        file_size_mb = round(size_bytes / (1024 * 1024), 2)
 
         if self.verify_ffprobe():
             try:
@@ -221,6 +242,12 @@ class VideoProcessor:
                     fps = _parse_rate(vs.get("avg_frame_rate")) or _parse_rate(vs.get("r_frame_rate"))
                     dur_raw = vs.get("duration") or fmt.get("duration") or 0.0
                     duration_sec = round(float(dur_raw), 2)
+                    raw_br = vs.get("bit_rate") or fmt.get("bit_rate")
+                    bitrate_mbps = (
+                        round(float(raw_br) / 1_000_000.0, 2)
+                        if raw_br
+                        else self._estimate_bitrate_mbps(size_bytes, duration_sec)
+                    )
                     return {
                         "readable": w > 0 and h > 0 and duration_sec > 0,
                         "probe_backend": "ffprobe",
@@ -231,6 +258,7 @@ class VideoProcessor:
                         "orientation": _orientation(w, h),
                         "fps": round(fps, 3),
                         "duration_sec": duration_sec,
+                        "bitrate_mbps": bitrate_mbps,
                         "video_codec": str(vs.get("codec_name", "")).lower(),
                         "pix_fmt": str(vs.get("pix_fmt", "")).lower(),
                         "audio_streams": len(a_streams),
@@ -241,7 +269,9 @@ class VideoProcessor:
                 pass
 
         if self.verify_ffmpeg():
-            ffmpeg_probe = self._probe_with_ffmpeg(video_path, file_size_mb=file_size_mb)
+            ffmpeg_probe = self._probe_with_ffmpeg(
+                video_path, file_size_mb=file_size_mb, size_bytes=size_bytes
+            )
             if ffmpeg_probe is not None:
                 return ffmpeg_probe
 
@@ -267,6 +297,7 @@ class VideoProcessor:
                 "orientation": _orientation(w, h),
                 "fps": round(fps, 3),
                 "duration_sec": duration_sec,
+                "bitrate_mbps": self._estimate_bitrate_mbps(size_bytes, duration_sec),
                 "video_codec": video_path.suffix.lstrip(".").lower(),
                 "pix_fmt": None,
                 "audio_streams": None,
@@ -276,7 +307,12 @@ class VideoProcessor:
         finally:
             cap.release()
 
-    def _probe_with_ffmpeg(self, video_path: Path, file_size_mb: float) -> Optional[Dict[str, Any]]:
+    def _probe_with_ffmpeg(
+        self,
+        video_path: Path,
+        file_size_mb: float,
+        size_bytes: int = 0,
+    ) -> Optional[Dict[str, Any]]:
         """Parse stream metadata from `ffmpeg -hide_banner -i` when ffprobe is unavailable."""
         try:
             proc = subprocess.run(
@@ -316,6 +352,17 @@ class VideoProcessor:
             if w <= 0 or h <= 0 or duration_sec <= 0:
                 return None
 
+            br_match = re.search(r"(\d+)\s*kb/s\b", v_desc)
+            if br_match:
+                bitrate_mbps = round(float(br_match.group(1)) / 1000.0, 2)
+            else:
+                dur_br = re.search(r"bitrate:\s*(\d+)\s*kb/s", stderr)
+                bitrate_mbps = (
+                    round(float(dur_br.group(1)) / 1000.0, 2)
+                    if dur_br
+                    else self._estimate_bitrate_mbps(size_bytes, duration_sec)
+                )
+
             audio_streams = len(re.findall(r"Stream\s+#[^\n]*?\bAudio:", stderr))
             return {
                 "readable": True,
@@ -327,6 +374,7 @@ class VideoProcessor:
                 "orientation": _orientation(w, h),
                 "fps": round(fps, 3),
                 "duration_sec": duration_sec,
+                "bitrate_mbps": bitrate_mbps,
                 "video_codec": video_codec,
                 "pix_fmt": pix_fmt,
                 "audio_streams": audio_streams,
@@ -453,6 +501,20 @@ class VideoProcessor:
                 errors.append(f"Codec '{codec}' unsupported; use H.264 MP4 or ProRes MOV.")
             if codec == "h264" and pix_fmt and pix_fmt != self.config.video_pixel_format:
                 warnings.append(f"Pixel format is '{pix_fmt}' (expected '{self.config.video_pixel_format}').")
+
+        bitrate_mbps = probe.get("bitrate_mbps")
+        if bitrate_mbps is not None and float(bitrate_mbps) > 0:
+            w = int(probe.get("width") or 0)
+            h = int(probe.get("height") or 0)
+            min_br = (
+                float(getattr(self.config, "video_min_bitrate_4k_mbps", 30.0))
+                if max(w, h) >= 3840
+                else float(getattr(self.config, "video_min_bitrate_hd_mbps", 14.0))
+            )
+            if float(bitrate_mbps) < min_br:
+                warnings.append(
+                    f"Low bitrate ({float(bitrate_mbps):.1f} Mbps < {min_br:.0f} Mbps recommended) — risk of compression/low-size rejection."
+                )
 
         stats = dict(probe)
         if thumb_iqa:
@@ -615,8 +677,14 @@ class VideoProcessor:
         src_path: Path,
         tmp_dst_path: Path,
         target_fps: Optional[int] = None,
+        probe: Optional[Dict[str, Any]] = None,
     ) -> List[str]:
-        """Build the deterministic FFmpeg clean command (strip audio, H.264 yuv420p CRF 18)."""
+        """
+        Build the deterministic FFmpeg clean command:
+          - prores_hq (default): -an, Apple ProRes 422 HQ yuv422p10le bt709 (.mov), +faststart
+          - h264_adobe: -an, H.264 High yuv420p bt709 CBR 20M (HD) / 45M (4K), short GOP, +faststart
+          - h264_crf: -an, H.264 yuv420p bt709 CRF mode
+        """
         if not self.ffmpeg_bin:
             raise RuntimeError(self.get_installation_instructions())
         cmd = [
@@ -627,17 +695,55 @@ class VideoProcessor:
         ]
         if self.config.video_strip_audio:
             cmd.append("-an")
-        cmd.extend([
-            "-c:v", self.config.video_codec,
-            "-pix_fmt", self.config.video_pixel_format,
-            "-colorspace", "bt709",
-            "-color_primaries", "bt709",
-            "-color_trc", "bt709",
-            "-crf", str(self.config.video_crf),
-            "-preset", self.config.video_preset,
-            "-movflags", "+faststart",
-            "-map_metadata", "-1",
-        ])
+
+        profile = str(getattr(self.config, "video_export_profile", "prores_hq")).lower()
+        if profile == "prores_hq":
+            cmd.extend([
+                "-c:v", "prores_ks",
+                "-profile:v", "3",
+                "-vendor", "apl0",
+                "-pix_fmt", "yuv422p10le",
+                "-colorspace", "bt709",
+                "-color_primaries", "bt709",
+                "-color_trc", "bt709",
+                "-movflags", "+faststart",
+                "-map_metadata", "-1",
+            ])
+        elif profile == "h264_crf":
+            cmd.extend([
+                "-c:v", self.config.video_codec,
+                "-pix_fmt", self.config.video_pixel_format,
+                "-colorspace", "bt709",
+                "-color_primaries", "bt709",
+                "-color_trc", "bt709",
+                "-crf", str(self.config.video_crf),
+                "-preset", self.config.video_preset,
+                "-movflags", "+faststart",
+                "-map_metadata", "-1",
+            ])
+        else:
+            mbps = self.resolve_target_bitrate_mbps(probe)
+            br = f"{mbps}M"
+            buf = f"{mbps * 2}M"
+            gop = int(getattr(self.config, "video_gop_size", 24))
+            cmd.extend([
+                "-c:v", self.config.video_codec,
+                "-profile:v", "high",
+                "-pix_fmt", self.config.video_pixel_format,
+                "-colorspace", "bt709",
+                "-color_primaries", "bt709",
+                "-color_trc", "bt709",
+                "-g", str(gop),
+                "-b:v", br,
+                "-minrate", br,
+                "-maxrate", br,
+                "-bufsize", buf,
+                "-x264-params", "nal-hrd=cbr",
+                "-preset", self.config.video_preset,
+                "-movflags", "+faststart",
+                "-map_metadata", "-1",
+            ])
+
         if target_fps:
             cmd.extend(["-r", str(int(target_fps))])
         cmd.append(str(tmp_dst_path))
@@ -652,7 +758,7 @@ class VideoProcessor:
         log_callback=None,
     ) -> Tuple[bool, str]:
         """
-        Strip audio (-an), normalize to H.264 yuv420p MP4 (+faststart), and atomically write dst_path.
+        Strip audio (-an), encode with Adobe Stock bitrate/profile, and atomically write dst_path.
         Returns (success, message).
         """
         if not self.verify_ffmpeg():
@@ -660,11 +766,19 @@ class VideoProcessor:
 
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = dst_path.with_name(f".{dst_path.stem}.tmp{dst_path.suffix}")
-        cmd = self.build_clean_command(src_path, tmp_path, target_fps=target_fps)
+        cmd = self.build_clean_command(src_path, tmp_path, target_fps=target_fps, probe=probe)
 
         if log_callback:
             fps_note = f" + conform {target_fps}fps" if target_fps else ""
-            log_callback(f"  🎬 FFmpeg cleaning (-an, {self.config.video_codec} {self.config.video_pixel_format}{fps_note})...")
+            profile = str(getattr(self.config, "video_export_profile", "prores_hq")).lower()
+            if profile == "prores_hq":
+                enc_note = "ProRes 422 HQ yuv422p10le bt709"
+            elif profile == "h264_crf":
+                enc_note = f"{self.config.video_codec} {self.config.video_pixel_format} crf={self.config.video_crf} bt709"
+            else:
+                mbps = self.resolve_target_bitrate_mbps(probe)
+                enc_note = f"{self.config.video_codec} {self.config.video_pixel_format} {mbps}Mbps CBR bt709"
+            log_callback(f"  🎬 FFmpeg cleaning (-an, {enc_note}{fps_note})...")
 
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)

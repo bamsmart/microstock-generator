@@ -101,6 +101,11 @@ research:
   horizon_min_days: 90               # 3 months ahead buyer-demand window start
   horizon_max_days: 120              # 4 months ahead buyer-demand window end
   history_retention_days: 120        # Rolling anti-repeat memory for daily generation
+  events_per_day: 5                  # 5 distinct Global Events/day x (3 Scene + 3 Isolated + 3 Video) = 45 prompts (15 each)
+  prompts_per_type_per_event: 3      # 3 Scene + 3 Isolated + 3 Flow Video per Global Event
+  event_cooldown_days: 45            # Days before a Global Event can rotate back in
+  event_horizon_min_days: 45         # Forward window start for Global Event rotation
+  event_horizon_max_days: 150        # Forward window end for Global Event rotation
 
 logging:
   logs_dir: "logs"                   # Plain-text (.txt) run logs (no Telegram)
@@ -121,9 +126,15 @@ video:
   allowed_resolutions: ["1920x1080", "2048x1080", "3840x2160", "4096x2160", "4096x2304", "1080x1920", "2160x3840", "2160x4096", "2304x4096"]
   max_file_size_mb: 3900.0             # Adobe Stock MP4/MOV file size ceiling
   strip_audio: true                    # Mandatory: FFmpeg -an strips native Veo audio
+  export_profile: "prores_hq"          # "prores_hq" (Apple ProRes 422 HQ .mov, default), "h264_adobe" (20M HD / 45M 4K CBR .mp4), or "h264_crf"
   codec: "libx264"                     # Adobe Stock H.264 MP4
   pixel_format: "yuv420p"              # Full ingestion compatibility
-  crf: 18                              # Visually lossless compression
+  crf: 18                              # Used only when export_profile: "h264_crf"
+  target_bitrate_hd_mbps: 20          # Adobe Stock Premiere preset target for 1080p/2K
+  target_bitrate_4k_mbps: 45          # Adobe Stock Premiere preset target for UHD/4K
+  min_bitrate_hd_mbps: 14.0            # Warn if 1080p output falls below 14 Mbps
+  min_bitrate_4k_mbps: 30.0            # Warn if 4K output falls below 30 Mbps
+  gop_size: 24                         # Short GOP for crisp scrubbing & anti-macroblocking
   preset: "medium"
   conform_nonstandard_fps: true        # Auto-conform 48fps -> nearest standard (30fps)
   thumbnail_check_sec: 5.0             # Adobe Stock extracts t=5.0s as preview thumbnail

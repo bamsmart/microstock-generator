@@ -30,6 +30,7 @@ if hasattr(sys.stderr, "reconfigure"):
         pass
 
 from src.pipeline.analytics import generate_portfolio_report
+from src.pipeline.cleaner import discover_reset_targets, execute_reset
 from src.pipeline.config import PROJECT_ROOT, load_config
 from src.pipeline.coordinator import PipelineCoordinator
 from src.pipeline.llm_router import FreeTierLLMRouter
@@ -138,6 +139,11 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./Step3_Upload_SFTP.command "$@"\n',
                     True,
                 ),
+                (
+                    base_dir / "Reset_Generated_Files.command",
+                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./Reset_Generated_Files.command "$@"\n',
+                    True,
+                ),
             ]
         elif sys.platform == "win32":
             launchers = [
@@ -156,6 +162,11 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
                     f'@echo off\ncd /d "{project_root}"\ncall run.bat --upload %*\n',
                     False,
                 ),
+                (
+                    base_dir / "Reset_Generated_Files.bat",
+                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --reset %*\n',
+                    False,
+                ),
             ]
         else:
             launchers = [
@@ -172,6 +183,11 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
                 (
                     base_dir / "Step3_Upload_SFTP.sh",
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --upload "$@"\n',
+                    True,
+                ),
+                (
+                    base_dir / "Reset_Generated_Files.sh",
+                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --reset "$@"\n',
                     True,
                 ),
             ]
@@ -283,17 +299,25 @@ def run_video_research_step(
 
 def run_research_all_step(
     config,
-    image_count: int,
-    video_count: int,
+    events_count: Optional[int] = None,
+    per_type_count: Optional[int] = None,
     niche: Optional[str] = None,
     video_category: str = "all",
 ) -> Dict[str, Any]:
-    """1-Click Step 1: Generate BOTH commercial Image prompts and Google Flow Video prompts together."""
+    """
+    1-Click Unified Step 1: Rotate daily Global Events (with 45-day cooldown) and export
+    ONE single unified .txt & .json containing 3 Scene + 3 Isolated + 3 Flow Video per event.
+    """
     run_logger = RunLogger(config.logs_dir, run_name="research_all")
     print_banner(run_logger.log)
 
     ensure_desktop_launchers(config.base_dir, PROJECT_ROOT)
     prompts_dir = resolve_prompts_dir(config)
+
+    if events_count is None:
+        events_count = 1 if (niche and niche.strip()) else config.research_events_per_day
+    if per_type_count is None:
+        per_type_count = config.research_prompts_per_type
 
     router = FreeTierLLMRouter(
         gemini_model=config.gemini_text_model,
@@ -305,37 +329,31 @@ def run_research_all_step(
     )
     researcher = HighDemandResearcher(llm_router=router)
 
-    run_logger.log("🎨 [PART 1/2] Generating Commercial Image Prompts (Scene 3:2 + Isolated 1:1)...")
-    img_res = researcher.run_research(
+    result = researcher.run_unified_event_research(
         output_dir=prompts_dir,
-        count=image_count,
-        niche_focus=niche,
-        horizon_days_min=config.research_horizon_min_days,
-        horizon_days_max=config.research_horizon_max_days,
-        history_retention_days=config.research_history_days,
-        log_callback=run_logger.log,
-    )
-
-    run_logger.log("\n🎬 [PART 2/2] Generating Google Flow (Veo) Video AI Prompts (16:9 + 9:16)...")
-    vid_res = researcher.run_video_research(
-        output_dir=prompts_dir,
-        count=video_count,
+        events_count=events_count,
+        per_type_count=per_type_count,
         niche_focus=niche,
         video_category=video_category,
-        horizon_days_min=config.video_horizon_min_days,
-        horizon_days_max=config.video_horizon_max_days,
+        horizon_days_min=config.research_event_horizon_min_days,
+        horizon_days_max=config.research_event_horizon_max_days,
         history_retention_days=config.research_history_days,
+        event_cooldown_days=config.research_event_cooldown_days,
         log_callback=run_logger.log,
     )
 
+    event_names = ", ".join(e["name"] for e in result.get("events", []))
     run_logger.write_summary([
-        f"Mode              : STEP 1 UNIFIED RESEARCH (IMAGES + GOOGLE FLOW VIDEOS)",
-        f"Image Prompts     : {img_res['count']} ({img_res['provider']}) -> {img_res['txt_path']}",
-        f"Video Prompts     : {vid_res['count']} ({vid_res['provider']}) -> {vid_res['txt_path']}",
-        f"Image Window      : {img_res['target_window']}",
-        f"Video Window      : {vid_res['target_window']}",
+        f"Mode            : STEP 1 UNIFIED GLOBAL EVENT RESEARCH (1 FILE 3-3-3)",
+        f"Global Events   : {result['events_count']} ({event_names})",
+        f"Structure       : {per_type_count} Scene + {per_type_count} Isolated + {per_type_count} Flow Video per event = {result['count']} prompts",
+        f"Buyer Window    : {result['target_window']}",
+        f"Trend Regions   : {', '.join(result.get('trend_regions', []))}",
+        f"Provider Used   : {result['provider']}",
+        f"Unified TXT     : {result['txt_path']}",
+        f"Unified JSON    : {result['json_path']}",
     ])
-    return {"image": img_res, "video": vid_res}
+    return result
 
 
 def run_upload_step(config, dry_run: bool = False):
@@ -360,6 +378,84 @@ def run_upload_step(config, dry_run: bool = False):
         f"Failed          : {result['failed']}",
     ])
     return result
+
+
+def run_reset_step(
+    config,
+    include_raw: bool = False,
+    keep_prompts: bool = False,
+    dry_run: bool = False,
+    assume_yes: bool = False,
+) -> Dict[str, Any]:
+    """Safely preview and delete all pipeline-generated artifacts (upscaled, result, rejected, prompts, logs)."""
+    print_banner()
+    ensure_desktop_launchers(config.base_dir, PROJECT_ROOT)
+
+    include_prompts = not keep_prompts
+    if dry_run:
+        return execute_reset(
+            config,
+            include_raw=include_raw,
+            include_prompts=include_prompts,
+            include_logs=True,
+            dry_run=True,
+            log_callback=print,
+        )
+
+    targets = discover_reset_targets(
+        config,
+        include_raw=include_raw,
+        include_prompts=include_prompts,
+        include_logs=True,
+    )
+    if not targets:
+        print("✨ Workspace is already clean — no generated files or folders found.")
+        return {
+            "dry_run": False,
+            "targets_found": 0,
+            "total_files": 0,
+            "files_removed": 0,
+            "dirs_removed": 0,
+            "freed_mb": 0.0,
+        }
+
+    # Show preview before asking for confirmation
+    execute_reset(
+        config,
+        include_raw=include_raw,
+        include_prompts=include_prompts,
+        include_logs=True,
+        dry_run=True,
+        log_callback=print,
+    )
+
+    if not assume_yes:
+        raw_note = " (INCLUDING raw/)" if include_raw else " (raw/ preserved)"
+        try:
+            ans = input(f"\n⚠️  Delete ALL listed generated files{raw_note}? [y/N]: ").strip().lower()
+        except EOFError:
+            ans = ""
+        if ans not in ("y", "yes"):
+            print("❎ Reset cancelled. No files were deleted.")
+            return {
+                "dry_run": False,
+                "cancelled": True,
+                "targets_found": len(targets),
+                "total_files": sum(int(t["file_count"]) for t in targets),
+                "files_removed": 0,
+                "dirs_removed": 0,
+                "freed_mb": 0.0,
+            }
+
+    print("")
+    return execute_reset(
+        config,
+        include_raw=include_raw,
+        include_prompts=include_prompts,
+        include_logs=True,
+        dry_run=False,
+        log_callback=print,
+    )
 
 
 def run_auto_pipeline(
@@ -551,7 +647,19 @@ def main():
         "--video-count",
         type=int,
         default=None,
-        help="Number of video prompts to generate when running --research-all"
+        help="Optional override for video prompts count (deprecated when using unified --events/--per-type)"
+    )
+    parser.add_argument(
+        "--events",
+        type=int,
+        default=None,
+        help="Number of distinct Global Events to generate in --research-all (default: 5, or 1 when --niche is given)"
+    )
+    parser.add_argument(
+        "--per-type",
+        type=int,
+        default=None,
+        help="Prompts per asset type (Scene + Isolated + Video) for each event in --research-all (default: 3)"
     )
     parser.add_argument(
         "--niche",
@@ -623,6 +731,28 @@ def main():
         help="Print offline portfolio analytics dashboard (pass rate, MP avg, categories, pending uploads)"
     )
 
+    # Full Reset / Cleanup
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Delete all pipeline-generated outputs (upscaled, result, rejected, QA sheets, caches, prompts, run logs)"
+    )
+    parser.add_argument(
+        "--include-raw",
+        action="store_true",
+        help="When running --reset, also delete raw/ folders inside batches"
+    )
+    parser.add_argument(
+        "--keep-prompts",
+        action="store_true",
+        help="When running --reset, keep prompts/ and prompt/event history files"
+    )
+    parser.add_argument(
+        "--yes", "-y",
+        action="store_true",
+        help="Skip confirmation prompt when running --reset"
+    )
+
     # Mode and Dry-run
     vid_group = parser.add_mutually_exclusive_group()
     vid_group.add_argument(
@@ -677,12 +807,10 @@ def main():
         return
 
     if args.research_all:
-        img_count = args.count or config.default_prompt_count
-        vid_count = args.video_count or config.default_video_prompt_count
         run_research_all_step(
             config,
-            image_count=img_count,
-            video_count=vid_count,
+            events_count=args.events,
+            per_type_count=args.per_type,
             niche=args.niche,
             video_category=args.video_category,
         )
@@ -705,6 +833,16 @@ def main():
 
     if args.upload:
         run_upload_step(config, dry_run=args.dry_run)
+        return
+
+    if args.reset:
+        run_reset_step(
+            config,
+            include_raw=args.include_raw,
+            keep_prompts=args.keep_prompts,
+            dry_run=args.dry_run,
+            assume_yes=args.yes,
+        )
         return
 
     if args.dry_run:
@@ -738,7 +876,15 @@ def main():
         ffprobe_ok = coordinator.video_processor.verify_ffprobe()
         print(f" • FFmpeg (Video)    : {'OK ✅' if ffmpeg_ok else 'MISSING ❌'} ({coordinator.video_processor.ffmpeg_bin or coordinator.video_processor.get_installation_instructions()})")
         print(f" • FFprobe (Video)   : {'OK ✅' if ffprobe_ok else ('FFmpeg probe ✅' if ffmpeg_ok else 'OpenCV fallback ⚪')}")
-        print(f" • Video Rules       : {config.video_min_duration_sec:.0f}-{config.video_max_duration_sec:.0f}s | FPS {config.video_allowed_fps} | -an={config.video_strip_audio} | {config.video_codec} {config.video_pixel_format}")
+        if config.video_export_profile == "prores_hq":
+            prof_desc = "prores_hq (Apple ProRes 422 HQ .mov)"
+        elif config.video_export_profile == "h264_crf":
+            prof_desc = f"h264_crf ({config.video_codec} crf={config.video_crf})"
+        else:
+            prof_desc = f"h264_adobe ({config.video_target_bitrate_hd_mbps}M HD / {config.video_target_bitrate_4k_mbps}M 4K CBR, GOP={config.video_gop_size})"
+        pix_fmt_disp = "yuv422p10le" if config.video_export_profile == "prores_hq" else config.video_pixel_format
+        print(f" • Video Export      : {prof_desc}")
+        print(f" • Video Rules       : {config.video_min_duration_sec:.0f}-{config.video_max_duration_sec:.0f}s | FPS {config.video_allowed_fps} | -an={config.video_strip_audio} | {pix_fmt_disp} bt709")
         print(f" • Skip Upscale      : {'YES ⏭️' if config.skip_upscale else 'NO'}")
         print(f" • Mode              : {args.type.upper()}")
         return

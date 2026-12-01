@@ -1197,8 +1197,8 @@ class PipelineCoordinator:
         Process raw Google Flow (Veo) video clips through Adobe Stock's 5-stage video pipeline:
         [1/5] ffprobe/OpenCV preflight (5-60s, 1080p/4K exact res, FPS check)
         [2/5] Keyframe extraction (Start, t=5.0s Adobe thumbnail, End) + pHash dedup
-        [3/5] 3-frame filmstrip Vision QC + 3-tier Video SEO + Step-1 prompt-pack naming (.mp4)
-        [4/5] FFmpeg clean (-an strip audio, H.264 yuv420p CRF 18, +faststart, optional FPS conform)
+        [3/5] 3-frame filmstrip Vision QC + 3-tier Video SEO + Step-1 prompt-pack naming (.mov/.mp4)
+        [4/5] FFmpeg clean (-an strip audio, ProRes 422 HQ .mov / H.264 CBR, +faststart, optional FPS conform)
         [5/5] Final video validation, manifest, portfolio index, CSV & sheet items
         """
         self.log(f"\n🎬 Video Pipeline: Detected {len(raw_videos)} raw video clip(s) in '{folder.name}/raw'")
@@ -1207,6 +1207,7 @@ class PipelineCoordinator:
         pending_videos: List[Path] = []
         skipped_count = 0
 
+        vid_ext = self.video_processor.target_output_extension()
         for vid in raw_videos:
             if not vid.exists():
                 continue
@@ -1220,9 +1221,11 @@ class PipelineCoordinator:
 
             existing_out = manifest.is_raw_already_processed(r_hash, vid.stem, result_folder)
             if not existing_out and result_folder.exists():
-                cand_name = sanitize_filename(vid.stem, ext=".mp4", max_len=self.config.max_filename_chars)
-                if (result_folder / cand_name).exists():
-                    existing_out = cand_name
+                for cand_ext in (vid_ext, ".mp4", ".mov"):
+                    cand_name = sanitize_filename(vid.stem, ext=cand_ext, max_len=self.config.max_filename_chars)
+                    if (result_folder / cand_name).exists():
+                        existing_out = cand_name
+                        break
 
             if existing_out:
                 skipped_count += 1
@@ -1302,7 +1305,7 @@ class PipelineCoordinator:
                     match = portfolio_index.find_similar_phash(
                         ph,
                         threshold=int(getattr(self.config, "portfolio_dedup_threshold", 6)),
-                        exclude_filename=sanitize_filename(vid.stem, ext=".mp4", max_len=self.config.max_filename_chars),
+                        exclude_filename=sanitize_filename(vid.stem, ext=vid_ext, max_len=self.config.max_filename_chars),
                     )
                     if match is not None:
                         prev_entry, dist = match
@@ -1363,7 +1366,7 @@ class PipelineCoordinator:
                         "keywords": local_meta["keywords"],
                         "category_id": local_meta["category_id"],
                         "suggested_filename": sanitize_filename(
-                            vid.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                            vid.stem, ext=vid_ext, max_len=self.config.max_filename_chars
                         ),
                         "provider": "offline_local_metadata",
                     }
@@ -1399,7 +1402,7 @@ class PipelineCoordinator:
                     "sheet_items": [],
                 }
 
-            # [4/5] FFmpeg Clean (-an, H.264 yuv420p CRF 18, +faststart) & Auto Prompt-Pack Naming
+            # [4/5] FFmpeg Clean (-an, ProRes 422 HQ .mov / H.264 CBR, +faststart) & Auto Prompt-Pack Naming
             result_folder.mkdir(parents=True, exist_ok=True)
             self.log(f"\n[4/5] FFmpeg Audio Strip & Adobe Stock Video Normalization -> {result_folder}...")
             prompt_entries = self._load_prompt_entries_for_folder(folder)
@@ -1411,7 +1414,7 @@ class PipelineCoordinator:
 
             for vid, probe, vcheck, kf, meta in qa_passed:
                 preferred_name = meta.get("suggested_filename") or sanitize_filename(
-                    vid.stem, ext=".mp4", max_len=self.config.max_filename_chars
+                    vid.stem, ext=vid_ext, max_len=self.config.max_filename_chars
                 )
                 preferred_stem = Path(preferred_name).stem
 
@@ -1428,7 +1431,7 @@ class PipelineCoordinator:
                     matched_stem, _, match_score = matched_prompt
                     preferred_stem = matched_stem
                     matched_filename = sanitize_filename(
-                        preferred_stem, ext=".mp4", max_len=self.config.max_filename_chars
+                        preferred_stem, ext=vid_ext, max_len=self.config.max_filename_chars
                     )
                     meta["suggested_filename"] = matched_filename
                     if vid.stem in cached_meta:
@@ -1436,14 +1439,14 @@ class PipelineCoordinator:
                         _save_stage_cache(cache_path, stage_cache)
                     self.log(f"  🎯 Matched Step-1 video prompt naming: '{vid.stem}' -> '{matched_filename}' (score={match_score})")
 
-                clean_filename = sanitize_filename(preferred_stem, ext=".mp4", max_len=self.config.max_filename_chars)
+                clean_filename = sanitize_filename(preferred_stem, ext=vid_ext, max_len=self.config.max_filename_chars)
                 target_out = result_folder / clean_filename
                 collision_idx = 1
                 while target_out.exists() or target_out.name in claimed_filenames:
                     suffix = f"_{collision_idx}"
-                    stem_len = self.config.max_filename_chars - len(".mp4") - len(suffix)
+                    stem_len = self.config.max_filename_chars - len(vid_ext) - len(suffix)
                     safe_stem = sanitize_filename(preferred_stem, ext="", max_len=stem_len).rstrip("_-")
-                    target_out = result_folder / f"{safe_stem}{suffix}.mp4"
+                    target_out = result_folder / f"{safe_stem}{suffix}{vid_ext}"
                     collision_idx += 1
                 claimed_filenames.add(target_out.name)
 
@@ -1501,6 +1504,7 @@ class PipelineCoordinator:
                     extra={
                         "duration_sec": out_probe.get("duration_sec"),
                         "fps": out_probe.get("fps"),
+                        "bitrate_mbps": out_probe.get("bitrate_mbps"),
                         "video_codec": out_probe.get("video_codec"),
                         "has_audio": out_probe.get("has_audio"),
                         "orientation": out_probe.get("orientation"),
@@ -1544,10 +1548,11 @@ class PipelineCoordinator:
 
                 passed_count += 1
                 blur_txt = f" | 5s_blur={val_res['stats']['blur_effect']}" if val_res["stats"].get("blur_effect") is not None else ""
+                br_txt = f" | {out_probe.get('bitrate_mbps')} Mbps" if out_probe.get("bitrate_mbps") is not None else ""
                 audio_txt = "NO AUDIO ✅" if out_probe.get("has_audio") is False else "CHECK AUDIO"
                 self.log(
                     f"  ✅ VIDEO READY: {target_out.name} ({out_probe.get('resolution')} {out_probe.get('resolution_label')}, "
-                    f"{out_probe.get('fps')}fps, {out_probe.get('duration_sec')}s, {audio_txt}, "
+                    f"{out_probe.get('fps')}fps, {out_probe.get('duration_sec')}s{br_txt}, {audio_txt}, "
                     f"{out_probe.get('file_size_mb')} MB{blur_txt}) | Cat #{category_id} | {len(keywords)} kw"
                 )
                 for w in val_res["warnings"]:
