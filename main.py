@@ -36,9 +36,10 @@ from src.pipeline.coordinator import PipelineCoordinator
 from src.pipeline.llm_router import FreeTierLLMRouter
 from src.pipeline.logger import RunLogger
 from src.pipeline.metadata import MetadataEngine
+from src.pipeline.prompt_library import validate_prompt_pack
 from src.pipeline.researcher import HighDemandResearcher
 from src.pipeline.semantic_audit import SemanticAuditor
-from src.pipeline.uploader import AdobeSFTPUploader
+from src.pipeline.uploader import AdobeSFTPUploader, split_into_staggered_batches
 
 
 def print_banner(log_fn=print):
@@ -223,7 +224,13 @@ def run_research_step(config, count: int, niche: Optional[str] = None):
 
     router = FreeTierLLMRouter(
         gemini_model=config.gemini_text_model,
+        gemini_fallback_models=config.gemini_fallback_models,
         groq_model=config.groq_model,
+        groq_vision_model=config.groq_vision_model,
+        nvidia_text_model=config.nvidia_text_model,
+        nvidia_vision_model=config.nvidia_vision_model,
+        github_text_model=config.github_text_model,
+        github_vision_model=config.github_vision_model,
         mistral_model=config.mistral_model,
         openrouter_text_model=config.openrouter_text_model,
         openrouter_vision_model=config.openrouter_vision_model,
@@ -240,15 +247,19 @@ def run_research_step(config, count: int, niche: Optional[str] = None):
         log_callback=run_logger.log,
     )
 
-    run_logger.write_summary([
+    summary_lines = [
         f"Mode            : STEP 1 HIGH-DEMAND RESEARCH",
         f"Buyer Window    : {result['target_window']}",
         f"Provider Used   : {result['provider']}",
         f"Prompts Created : {result['count']}",
         f"History Tracked : {result.get('history_count', 0)} subjects (120-day anti-repeat)",
-        f"Prompt Pack TXT : {result['txt_path']}",
-        f"Prompt Pack JSON: {result['json_path']}",
-    ])
+    ]
+    if result.get("scene_txt_path"):
+        summary_lines.append(f"Scene JPG TXT   : {result['scene_txt_path']}")
+    if result.get("isolated_txt_path"):
+        summary_lines.append(f"Isolated PNG TXT: {result['isolated_txt_path']}")
+    summary_lines.append(f"Prompt Pack JSON: {result['json_path']}")
+    run_logger.write_summary(summary_lines)
     return result
 
 
@@ -266,7 +277,13 @@ def run_video_research_step(
 
     router = FreeTierLLMRouter(
         gemini_model=config.gemini_text_model,
+        gemini_fallback_models=config.gemini_fallback_models,
         groq_model=config.groq_model,
+        groq_vision_model=config.groq_vision_model,
+        nvidia_text_model=config.nvidia_text_model,
+        nvidia_vision_model=config.nvidia_vision_model,
+        github_text_model=config.github_text_model,
+        github_vision_model=config.github_vision_model,
         mistral_model=config.mistral_model,
         openrouter_text_model=config.openrouter_text_model,
         openrouter_vision_model=config.openrouter_vision_model,
@@ -306,7 +323,8 @@ def run_research_all_step(
 ) -> Dict[str, Any]:
     """
     1-Click Unified Step 1: Rotate daily Global Events (with 45-day cooldown) and export
-    ONE single unified .txt & .json containing 3 Scene + 3 Isolated + 3 Flow Video per event.
+    3 tool-specific prompt .txt files (Scene .jpg for Gemini, Isolated .png for Google Flow,
+    Video .mov for Google Flow) plus 1 structured .json backup.
     """
     run_logger = RunLogger(config.logs_dir, run_name="research_all")
     print_banner(run_logger.log)
@@ -321,7 +339,13 @@ def run_research_all_step(
 
     router = FreeTierLLMRouter(
         gemini_model=config.gemini_text_model,
+        gemini_fallback_models=config.gemini_fallback_models,
         groq_model=config.groq_model,
+        groq_vision_model=config.groq_vision_model,
+        nvidia_text_model=config.nvidia_text_model,
+        nvidia_vision_model=config.nvidia_vision_model,
+        github_text_model=config.github_text_model,
+        github_vision_model=config.github_vision_model,
         mistral_model=config.mistral_model,
         openrouter_text_model=config.openrouter_text_model,
         openrouter_vision_model=config.openrouter_vision_model,
@@ -344,19 +368,21 @@ def run_research_all_step(
 
     event_names = ", ".join(e["name"] for e in result.get("events", []))
     run_logger.write_summary([
-        f"Mode            : STEP 1 UNIFIED GLOBAL EVENT RESEARCH (1 FILE 3-3-3)",
+        f"Mode            : STEP 1 UNIFIED GLOBAL EVENT RESEARCH (3 FILES: SCENE/ISOLATED/VIDEO)",
         f"Global Events   : {result['events_count']} ({event_names})",
         f"Structure       : {per_type_count} Scene + {per_type_count} Isolated + {per_type_count} Flow Video per event = {result['count']} prompts",
         f"Buyer Window    : {result['target_window']}",
         f"Trend Regions   : {', '.join(result.get('trend_regions', []))}",
         f"Provider Used   : {result['provider']}",
-        f"Unified TXT     : {result['txt_path']}",
-        f"Unified JSON    : {result['json_path']}",
+        f"Scene JPG (Gemini)       : {result['scene_txt_path']}",
+        f"Isolated PNG (Flow)      : {result['isolated_txt_path']}",
+        f"Video MOV (Flow)         : {result['video_txt_path']}",
+        f"Unified JSON             : {result['json_path']}",
     ])
     return result
 
 
-def run_upload_step(config, dry_run: bool = False):
+def run_upload_step(config, dry_run: bool = False, staggered: Optional[bool] = None, max_per_day: Optional[int] = None):
     run_logger = RunLogger(config.logs_dir, run_name="upload")
     print_banner(run_logger.log)
 
@@ -366,11 +392,14 @@ def run_upload_step(config, dry_run: bool = False):
         base_dir=config.base_dir,
         custom_output=config.output_dir,
         dry_run=dry_run,
+        staggered=staggered,
+        max_per_day=max_per_day,
         log_callback=run_logger.log,
     )
 
     run_logger.write_summary([
         f"Mode            : STEP 5 ADOBE STOCK SFTP UPLOAD ({'DRY-RUN' if dry_run else 'LIVE'})",
+        f"Staggered       : {result.get('staggered', False)} (days={result.get('scheduled_days', 1)})",
         f"SFTP Host       : {uploader.host}:{uploader.port}",
         f"Transport       : {uploader.available_transport()}",
         f"Pending Found   : {result['pending']}",
@@ -458,6 +487,21 @@ def run_reset_step(
     )
 
 
+def _log_staggered_upload_preview(config, log_fn):
+    uploader = AdobeSFTPUploader(config)
+    pending = uploader.discover_pending_files(config.base_dir, custom_output=config.output_dir)
+    if not pending:
+        return
+    sub_batches = split_into_staggered_batches(pending, max_per_day=config.staggered_max_files_per_day)
+    log_fn(
+        f"🗓️  STAGGERED UPLOAD SCHEDULE ({len(pending)} pending -> {len(sub_batches)} day(s), "
+        f"max {config.staggered_max_files_per_day}/day, {config.staggered_interval_hours}h interval):"
+    )
+    for d_idx, sb in enumerate(sub_batches, start=1):
+        log_fn(f"   • Day {d_idx}: {', '.join(fp.name for fp, _ in sb)}")
+    log_fn("   Tip: Run `./scripts/install_staggered_upload.sh` or `./run.sh --upload --staggered` to execute.\n")
+
+
 def run_auto_pipeline(
     coordinator: PipelineCoordinator,
     asset_type: str = "auto",
@@ -534,6 +578,8 @@ def run_auto_pipeline(
         )
         if res["passed"] > 0 or res.get("reconciled", 0) > 0:
             coordinator.print_submission_checklist()
+            if cfg.staggered_upload_enabled:
+                _log_staggered_upload_preview(cfg, log)
         if coordinator.run_logger:
             coordinator.run_logger.write_summary(batch_summaries)
         return
@@ -561,6 +607,8 @@ def run_auto_pipeline(
             )
             if res.get("reconciled", 0) > 0:
                 coordinator.print_submission_checklist()
+                if cfg.staggered_upload_enabled:
+                    _log_staggered_upload_preview(cfg, log)
             if coordinator.run_logger:
                 coordinator.run_logger.write_summary(batch_summaries)
             return
@@ -603,6 +651,8 @@ def run_auto_pipeline(
 
     if processed_any:
         coordinator.print_submission_checklist()
+        if cfg.staggered_upload_enabled:
+            _log_staggered_upload_preview(cfg, log)
         if coordinator.run_logger:
             coordinator.run_logger.write_summary(batch_summaries)
     else:
@@ -629,7 +679,7 @@ def main():
     parser.add_argument(
         "--research-all",
         action="store_true",
-        help="Run 1-Click Step 1 (Images + Google Flow Videos together)"
+        help="Run 1-Click Step 1 exporting 3 separate prompt files (Scene .jpg for Gemini, Isolated .png for Google Flow, Video .mov for Google Flow)"
     )
     parser.add_argument(
         "--video-category",
@@ -673,6 +723,23 @@ def main():
         "--upload",
         action="store_true",
         help="Run Step 5: Upload pending production-ready assets from result/ folders to Adobe Stock SFTP"
+    )
+    parser.add_argument(
+        "--staggered",
+        action="store_true",
+        help="Enable staggered upload scheduling (max N files per 24h) or print staggered upload plan after Step 2"
+    )
+    parser.add_argument(
+        "--max-per-day",
+        type=int,
+        default=None,
+        help="Override upload.staggered_max_files_per_day (default: 5)"
+    )
+    parser.add_argument(
+        "--validate-prompts",
+        type=str,
+        default=None,
+        help="Validate a Step 1 prompts JSON file against SKILL v3.2 compliance rules"
     )
 
     # Input & Output Directory Options (Step 4)
@@ -722,6 +789,11 @@ def main():
         "--skip-ai-qa",
         action="store_true",
         help="Skip Free-Tier Vision QC & Vision SEO metadata (use offline LocalMetadataEngine)"
+    )
+    parser.add_argument(
+        "--skip-quant-qc",
+        action="store_true",
+        help="Skip pre-upscale Quantitative Quality Control checks (sharpness, white bg, halo, noise)"
     )
 
     # Portfolio Health Report
@@ -800,6 +872,25 @@ def main():
         config.enable_vision_metadata = False
     if args.skip_clip:
         config.semantic_audit_enabled = False
+    if args.skip_quant_qc:
+        config.enable_quantitative_qc = False
+    if args.max_per_day is not None:
+        config.staggered_max_files_per_day = max(1, int(args.max_per_day))
+    if args.staggered:
+        config.staggered_upload_enabled = True
+
+    if args.validate_prompts:
+        import json
+        p_path = Path(args.validate_prompts).expanduser().resolve()
+        payload = json.loads(p_path.read_text(encoding="utf-8"))
+        prompts = payload.get("prompts", payload if isinstance(payload, list) else [])
+        report = validate_prompt_pack(prompts)
+        print_banner()
+        print(f"🔎 Prompt Validation: {p_path}")
+        print(f"   Valid: {report['valid']}/{report['total']} | Flagged: {report['flagged_count']}")
+        for item in report["issues"]:
+            print(f"   • [{item['asset_type'].upper()}] {item['subject']}: {', '.join(item['issues'])}")
+        return
 
     if args.report:
         print_banner()
@@ -832,7 +923,12 @@ def main():
         return
 
     if args.upload:
-        run_upload_step(config, dry_run=args.dry_run)
+        run_upload_step(
+            config,
+            dry_run=args.dry_run,
+            staggered=True if args.staggered else None,
+            max_per_day=args.max_per_day,
+        )
         return
 
     if args.reset:
@@ -863,6 +959,10 @@ def main():
         print(f" • Metadata Embed    : {xmp_status if config.embed_iptc_metadata else 'DISABLED ⚪'}")
         clip_status = f"OpenCLIP ({config.semantic_model_name}) ✅" if (config.semantic_audit_enabled and SemanticAuditor.packages_installed()) else "DISABLED/UNAVAILABLE ⚪"
         print(f" • Semantic Audit    : {clip_status}")
+        print(f" • Quantitative QC   : {'ENABLED ✅' if config.enable_quantitative_qc else 'DISABLED ⚪'} (Laplacian >= {config.quant_min_laplacian_var:.0f}, WhiteStd < {config.quant_max_white_bg_std:.0f}, Halo < {config.quant_max_halo_intensity:.2f})")
+        print(f" • Visual Clustering : {'ENABLED ✅' if config.enable_visual_clustering else 'DISABLED ⚪'} (max {config.max_variations_per_cluster}/cluster, pHash global <= {config.portfolio_dedup_threshold})")
+        print(f" • White Matte / USM : Flatten>{config.white_matte_threshold}={'ON ✅' if config.flatten_white_matte else 'OFF'} | Pre-Upscale USM<{config.pre_upscale_sharpen_laplacian_threshold:.0f}={'ON ✅' if config.pre_upscale_sharpen_enabled else 'OFF'}")
+        print(f" • Staggered Upload  : {'ENABLED ✅' if config.staggered_upload_enabled else 'OFF (use --staggered)'} (max {config.staggered_max_files_per_day}/day, {config.staggered_interval_hours}h interval)")
         print(f" • Supersampling Cap : >= {config.skip_upscale_if_above_mp} MP skip upscale | max {config.target_max_megapixels} MP output")
         print(f" • Export Adobe CSV  : {'ENABLED ✅' if config.export_csv else 'DISABLED ⚪'}")
         print(f" • Remove Background : {'ENABLED ✅' if config.remove_bg else 'DISABLED ⚪'}")

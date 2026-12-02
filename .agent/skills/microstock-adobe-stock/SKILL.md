@@ -3,7 +3,7 @@ name: microstock-adobe-stock
 description: Commercial-grade Adobe Stock rules, GenAI category priority matrix (Tier S/A/C), anti-rejection isolated studio prompt engineering, anti-similar-content curation, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, curating upload batches, or optimizing titles/keywords for Adobe Stock.
 ---
 
-# Adobe Stock Commercial-Grade Microstock Skill (v3.1 — Zero-Rejection, Anti-Similar Content & GenAI Category Priority)
+# Adobe Stock Commercial-Grade Microstock Skill (v3.2 — Zero-Rejection, Anti-Similar Content & Quantitative QC Pipeline)
 
 Follow these strict commercial, technical, and legal standards for every Generative AI asset targeting **Adobe Stock** (plus Freepik, Vecteezy, and Dreamstime). Every asset is reviewed at **100%–300% zoom** under Adobe's Quality & Technical Standards.
 
@@ -28,6 +28,8 @@ Adobe Stock rejects isolated AI assets at 3–5× higher rates than scenes becau
 4. **Soft Focus & Plastic Over-Smoothing**: Shallow aperture (`f/1.8`) blurs back edges of the object; buzzwords like `8k`/`photorealistic`/`octane render` produce waxy plastic surfaces that moderators reject as over-processed artifacts.
 5. **Missing sRGB ICC Profile or Sub-4MP Resolution**: Transparent PNGs missing an embedded **sRGB IEC61966-2.1** profile or cropped under 4 MP trigger technical refusals.
 
+> **Catatan v3.2**: Sejak pipeline dilengkapi automated halo, white uniformity, dan sharpness quantitative checks (lihat Section 8), gambar yang sebelumnya lolos inspeksi manual kini langsung ditolak secara otomatis sebelum masuk tahap Vision LLM dan Upscayl. Jika aset yang lolos masih memperlihatkan halo tipis atau background kotor, perketat threshold terkait di `config.yaml`.
+
 ---
 
 ## 3. Anti-"Similar Content" Rejection Rules (Curation & Batching)
@@ -37,6 +39,13 @@ Apply these rules alongside `prompt_history.json` so high-demand assets do not t
 3. **Cohesive Sets Across Different Subjects**: To encourage multi-asset buyer licensing without triggering similarity flags, maintain consistent lighting/palette across *different objects* (e.g., a lantern, a ceramic bowl, and a gift box) rather than repeating the same object.
 4. **Metadata Diversification**: Never copy-paste identical titles or keyword sequences across multiple assets. Every file must have a unique title and distinct **top-10 keywords** describing visual details exclusive to that file.
 5. **Mixed-Concept Batching & Staggered Uploads**: Mix **4–5 distinct concepts/micro-niches** inside a single upload batch instead of submitting 20 files of the same theme at once. Stagger seasonal series uploads across several weeks.
+
+### 3.x Automated Pipeline Anti-Similar Enforcement (v3.2)
+Seluruh aturan di bawah ini **dijalankan secara otomatis oleh pipeline** (`Step 2` & `Step 3` / `--upload`):
+1. **Global Perceptual Hash Enforcement**: Setiap aset yang selesai diproses menyimpan 64-bit pHash di `.portfolio_index.json` (global across batches). Sebelum memproses raw image baru, pipeline menghitung pHash dan membandingkan dengan seluruh history. Jika **Hamming distance < 10** (`dist <= 9`, `validation.portfolio_dedup_threshold: 9`), aset otomatis ditolak ke `rejected_similar/` tanpa pengecualian dalam jendela 120 hari.
+2. **Max 3 Variations dengan Clustering Visual (ORB + Ratio Test)**: Setelah dedup pHash, pipeline mengekstrak fitur ORB (`cv2.ORB`) + Lowe's ratio test antar seluruh raw file dalam satu batch. Setiap cluster visual hanya boleh meloloskan **maksimal 3 file terbaik** (berdasarkan composite Quantitative QC `quality_score`); sisanya dipindahkan otomatis ke `rejected_similar/`.
+3. **Staggered Auto-Upload Scheduler (`--staggered` / `launchd`)**: Jika diaktifkan, antrean upload SFTP dipecah menjadi sub-batch harian (interleaved antar batch agar tiap hari berisi konsep beragam) maksimal `upload.staggered_max_files_per_day` (default **5 file/hari**) dengan jeda minimal **24 jam** (`upload.staggered_interval_hours: 24`). Gunakan `./scripts/install_staggered_upload.sh` untuk penjadwalan otomatis macOS `launchd`.
+4. **Batch Diversification & Theme Cooldown**: Setiap batch direkomendasikan mengandung minimal **4 konsep visual berbeda** (`validation.min_batch_concepts: 4`; set `enforce_batch_diversity: true` untuk hard-block) serta menjaga jarak minimal **7 hari** antar pengulangan tema visual yang berdekatan.
 
 ---
 
@@ -115,7 +124,61 @@ Buyers, agencies, and brands license seasonal assets **90–120 days (3–4 mont
 
 ---
 
-## 8. Technical & Portal Submission Checklist
+## 8. Automated Quantitative QC Pipeline Rules (v3.2)
+
+Sebelum AI Vision QC, Upscayl 4x, dan post-processing dijalankan, pipeline menjalankan pemeriksaan kuantitatif pada setiap raw image untuk mencegah *Quality Issue* rejection sejak dini:
+
+| Check | Metode | Threshold Lolos | Tindakan jika Gagal / Lanjutan |
+|---|---|---|---|
+| **Sharpness** | Laplacian variance (grayscale / ROI non-putih untuk isolated) | `>= 100.0` (target `>= 300.0`) | `< 100.0` → Reject ke `rejected_ai_qa/` label `blurry`. Jika `100.0–299.9`, terapkan **Pre-Upscale Unsharp Mask** (`radius=1.0`, `amount=0.5`) pada staging copy sebelum Upscayl |
+| **White Background Uniformity** *(isolated only)* | Mean luminance & channel std dev pada area background putih eksterior | `mean >= 235.0` dan `std < 10.0` (skala 0–255) | Reject ke `rejected_ai_qa/` label `dirty_background` |
+| **Automatic White Matte Correction** *(isolated only)* | Pre-PyMatting studio flattening | Pixel dengan `R,G,B > 250` | Otomatis di-flatten menjadi `#FFFFFF` murni sebelum segmentasi & PyMatting |
+| **Halo Detection** *(isolated RGBA)* | Dilation `3px` di luar contour alpha (`alpha > 128`) & pengukuran spill/fringe RGB | Rata-rata intensitas `< 0.15` (skala 0–1) | Reject ke `rejected_ai_qa/` label `halo_detected` |
+| **Noise in White** *(isolated only)* | High-frequency noise variance pada area putih background | `variance < 5.0` | Reject ke `rejected_ai_qa/` label `noisy_white` |
+| **Color Profile** *(all)* | Inspeksi embedded ICC profile via `PIL.ImageCms` | `sRGB` atau tanpa profile | Non-sRGB → Warning non-kritis di log (tetap diproses & di-embed `sRGB IEC61966-2.1` saat export) |
+
+- **Integrasi AI Vision QC**: Ringkasan skor kuantitatif (mis. `Sharpness Laplacian=80.0 (BELOW THRESHOLD) | WhiteBG mean=254.2, std=8.2 (pass)`) disuntikkan ke prompt Vision LLM agar LLM ikut menimbang kombinasi warning sebelum meloloskan aset.
+- **Step 1 Automated Prompt Validation**: Setiap selesai `--research` atau `--research-all`, pipeline mem-parse seluruh prompt (terutama `isolated`) untuk mendeteksi edge-risk (`glass`, `fur`, `steam`, `droplets`), istilah cacat studio (`shadow`, `gradient`, `reflection`, `depth of field`), kontras putih-di-atas-putih, dan banned terms, lalu menampilkan peringatan revisi dan mencatatnya ke `prompts/prompt_validation_log.jsonl`.
+
+### Snippet Konfigurasi `config.yaml` (v3.2)
+
+```yaml
+upscaling:
+  pre_upscale_sharpen_enabled: true
+  pre_upscale_sharpen_laplacian_threshold: 300.0
+  pre_upscale_sharpen_radius: 1.0
+  pre_upscale_sharpen_amount: 0.5
+
+segmentation:
+  flatten_white_matte: true
+  white_matte_threshold: 250
+
+validation:
+  portfolio_dedup_threshold: 9       # Hamming distance < 10 blocked globally
+  enable_quantitative_qc: true
+  quant_min_laplacian_var: 100.0
+  quant_max_white_bg_std: 10.0
+  quant_min_white_bg_mean: 235.0
+  quant_max_white_bg_noise_var: 5.0
+  quant_max_halo_intensity: 0.15
+  quant_reject_on_critical: true
+  enable_visual_clustering: true
+  max_variations_per_cluster: 3
+  orb_min_good_matches: 25
+  orb_ratio_test: 0.75
+  orb_min_match_ratio: 0.18
+  min_batch_concepts: 4
+  enforce_batch_diversity: false
+
+upload:
+  staggered_enabled: false
+  staggered_max_files_per_day: 5
+  staggered_interval_hours: 24
+```
+
+---
+
+## 9. Technical & Portal Submission Checklist
 - **Resolution**: `4 MP` to `100 MP`, **≤ 45 MB**, embedded **sRGB IEC61966-2.1** ICC profile on BOTH JPEGs and transparent PNGs.
 - **Isolated PNG Cleanup**: Fill tiny interior alpha pinholes (≤ 64 px), strip white matte fringes, zero RGB on transparent pixels, tight crop with 3% margin, auto-reupscale if under 4.0 MP.
 - **100% Zoom QC**: Reject soft edges, gray halos, pixel cracks, noise in white space, extra fingers, garbled text, and over-sharpened artifacts *before* upscaling.

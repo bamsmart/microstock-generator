@@ -1,6 +1,7 @@
 # Core Image Processing & AI Upscaling/Segmentation
 pillow>=10.0.0
 rembg>=2.0.50
+onnxruntime>=1.16.0
 opencv-python-headless>=4.8.0
 numpy>=1.24.0,<2.0.0
 scipy>=1.10.0
@@ -8,6 +9,8 @@ PyMatting>=1.1.0
 scikit-image>=0.22.0
 imagehash>=4.3.1
 piexif>=1.1.3
+imageio-ffmpeg>=0.5.1
+certifi>=2024.0.0
 
 # Optional Commercial-Safe (MIT) OpenCLIP Semantic Audit (macOS x86_64: torch==2.2.2)
 # open-clip-torch>=2.24.0

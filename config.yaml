@@ -31,6 +31,10 @@ upscaling:
   skip_upscale_if_above_mp: 12.0      # Smart Adaptive: skip 4x AI upscale when raw input is already >= 12 MP
   target_max_megapixels: 20.0         # Supersampling cap (16-20 MP sweet spot -> crisp 100% zoom & -75% RAM)
   upscale_timeout_per_image_sec: 600  # Inactivity/stall timeout in sec (resets automatically while Upscayl progresses; 0=off)
+  pre_upscale_sharpen_enabled: true   # Apply gentle Unsharp Mask before Upscayl when Laplacian variance < threshold
+  pre_upscale_sharpen_laplacian_threshold: 300.0
+  pre_upscale_sharpen_radius: 1.0
+  pre_upscale_sharpen_amount: 0.5
   models:
     isolated: "ultramix-balanced-4x"  # Balanced realism & crisp edges (no plastic texture)
     scene: "high-fidelity-4x"         # Optimal for photorealistic scenes & textures
@@ -42,6 +46,8 @@ segmentation:
   bg_output_dir: null                 # Optional separate directory to store transparent cutouts
   bg_model: "birefnet-general-lite"   # Fast SOTA BiRefNet-Lite (224MB, zero OOM on CPU)
   fallback_bg_model: "isnet-general-use"
+  flatten_white_matte: true           # Flatten near-white studio pixels (>250) to #FFFFFF before PyMatting
+  white_matte_threshold: 250
   alpha_low_cut: 40                   # Kill faint shadows/haze (<= 40 -> 0)
   alpha_high_snap: 200                # Ensure 100% solid interior (>= 200 -> 255)
   guided_filter_radius: 3             # Edge-aware alpha alignment to 4K RGB
@@ -67,8 +73,22 @@ validation:
   max_halo_score: 0.28               # Isolated PNG bright/white fringe detector threshold
   generate_qa_contact_sheet: true    # Save dark-background qa_contact_sheet.jpg outside result/
   portfolio_dedup_enabled: true      # Cross-batch pHash protection (.portfolio_index.json)
-  portfolio_dedup_threshold: 6       # Hamming distance for cross-batch duplicate warning/quarantine
+  portfolio_dedup_threshold: 9       # Hamming distance <= 9 (< 10) blocked as cross-batch duplicate
   max_keyword_overlap_ratio: 0.65    # Warn if >65% of keywords overlap with prior asset
+  enable_quantitative_qc: true       # Pre-upscale quantitative QC gate (sharpness, white bg, halo, noise, ICC)
+  quant_min_laplacian_var: 100.0     # Minimum Laplacian variance (reject 'blurry' if lower)
+  quant_max_white_bg_std: 10.0       # Isolated white background max std dev (0-255)
+  quant_min_white_bg_mean: 235.0     # Isolated white background min luminance mean
+  quant_max_white_bg_noise_var: 5.0  # Isolated white background max noise variance
+  quant_max_halo_intensity: 0.15     # Isolated outer 3px contour max halo intensity (0-1)
+  quant_reject_on_critical: true     # Move critical quantitative QC failures to rejected_ai_qa/
+  enable_visual_clustering: true     # ORB + Lowe ratio clustering to enforce max 3 variations per concept
+  max_variations_per_cluster: 3
+  orb_min_good_matches: 25
+  orb_ratio_test: 0.75
+  orb_min_match_ratio: 0.18
+  min_batch_concepts: 4              # Recommend >= 4 distinct visual concepts per batch
+  enforce_batch_diversity: false     # Set true to block batches with < min_batch_concepts clusters
 
 semantic_audit:
   enabled: true                      # Fase 4: OpenCLIP cross-angle dedup & keyword alignment (auto-skips if offline)
@@ -88,7 +108,12 @@ metadata:
 
 free_tier:
   groq_model: "openai/gpt-oss-120b"
-  mistral_model: "mistral-small-latest"
+  groq_vision_model: "qwen/qwen3.8-27b"
+  gemini_fallback_models: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+  nvidia_text_model: "qwen/qwen3.8-27b"
+  nvidia_vision_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  github_text_model: "openai/gpt-4o-mini"
+  github_vision_model: "openai/gpt-4o-mini"
   openrouter_text_model: "openrouter/free"
   openrouter_vision_model: "openrouter/free"
   min_delay_sec: 4.5                 # Gentle RPM spacing for free-tier APIs
@@ -114,6 +139,9 @@ upload:
   sftp_host: "sftp.contributor.adobestock.com"
   sftp_port: 22
   max_retries: 3
+  staggered_enabled: false           # Split SFTP uploads into daily sub-batches (or use --staggered)
+  staggered_max_files_per_day: 5
+  staggered_interval_hours: 24
 
 video:
   # FFmpeg & FFprobe paths (null = auto-discover PATH / Homebrew / imageio-ffmpeg)

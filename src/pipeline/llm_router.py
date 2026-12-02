@@ -1,22 +1,28 @@
 """
 100% Free-Tier Cloud LLM & Vision Router with Automatic Fallback.
-Zero paid APIs, zero Ollama dependency.
+Zero paid APIs, zero credit card, zero Ollama dependency.
 
-Text Chain (Research & Prompt Engineering):
-  1. Groq Free Tier (openai/gpt-oss-120b -> fallback openai/gpt-oss-20b)
-  2. Google AI Studio Gemini Free Tier (gemini-3.8-flash)
-  3. Mistral AI Experiment Free Tier (mistral-small-latest)
-  4. OpenRouter Free Auto-Router (openrouter/free)
+Text Chain (Step 1 Research & Prompt Engineering):
+  1. Groq Free Tier (openai/gpt-oss-120b -> openai/gpt-oss-20b -> qwen/qwen3.8-27b)
+  2. Google AI Studio Gemini Free Tier (gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-2.5-flash-lite)
+  3. NVIDIA NIM Free Tier (qwen/qwen3.8-27b -> nvidia/nemotron-3.5-super-vl-120b-a12b)
+  4. GitHub Models Free Tier (openai/gpt-4o-mini)
+  5. OpenRouter Free Auto-Router (openrouter/free)
 
-Vision Chain (Step 4 QC + Adobe Stock SEO Metadata in 1 single API call):
-  1. Google AI Studio Gemini Free Tier (gemini-3.8-flash, with 1 retry on transient 503)
-  2. Mistral AI Experiment Free Tier (mistral-small-latest, native multimodal vision)
-  3. OpenRouter Free Auto-Router (openrouter/free — auto-selects active free vision model)
+Vision Chain (Step 2 QC + Adobe Stock SEO Metadata in 1 single API call):
+  1. Google AI Studio Gemini Free Tier (gemini-3.8-flash -> gemini-3.5-flash-lite -> gemini-2.5-flash-lite)
+  2. Groq Free Tier Vision (qwen/qwen3.8-27b native multimodal, 30 RPM / 1,000 RPD)
+  3. NVIDIA NIM Free Tier Vision (nvidia/nemotron-3.5-super-vl-120b-a12b -> gemma-4-31b-it -> llama-3.2-90b-vision-instruct)
+  4. GitHub Models Free Tier Vision (openai/gpt-4o-mini -> openai/gpt-4o)
+  5. OpenRouter Free Auto-Router (openrouter/free -> nemotron-3.5-super-vl:free -> gemma-4-31b-it:free)
+
+Note: Mistral AI free tier is retired (now requires paid billing / returns HTTP 402).
 """
 
 import base64
 import json
 import os
+import random
 import re
 import ssl
 import time
@@ -25,6 +31,8 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from .logger import redact_secrets
+
+DEFAULT_GEMINI_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
 
 
 def build_ssl_context() -> ssl.SSLContext:
@@ -42,7 +50,6 @@ def _extract_json_block(text: str) -> str:
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, flags=re.IGNORECASE)
     if fence_match:
         cleaned = fence_match.group(1).strip()
-    # Find outermost JSON object or array
     start_obj = cleaned.find("{")
     start_arr = cleaned.find("[")
     starts = [i for i in (start_obj, start_arr) if i != -1]
@@ -57,13 +64,38 @@ def _extract_json_block(text: str) -> str:
     return cleaned
 
 
+def _dedupe_models(*models: Any) -> List[str]:
+    """Build an ordered unique list of non-empty model names."""
+    seen: set = set()
+    out: List[str] = []
+    for item in models:
+        if isinstance(item, (list, tuple)):
+            for sub in item:
+                m = str(sub).strip()
+                if m and m not in seen:
+                    seen.add(m)
+                    out.append(m)
+        elif item:
+            m = str(item).strip()
+            if m and m not in seen:
+                seen.add(m)
+                out.append(m)
+    return out
+
+
 class FreeTierLLMRouter:
     """Routes text and vision requests across free-tier providers with rate-limit throttling."""
 
     def __init__(
         self,
         gemini_model: str = "gemini-3.8-flash",
+        gemini_fallback_models: Optional[List[str]] = None,
         groq_model: str = "openai/gpt-oss-120b",
+        groq_vision_model: str = "qwen/qwen3.8-27b",
+        nvidia_text_model: str = "qwen/qwen3.8-27b",
+        nvidia_vision_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        github_text_model: str = "openai/gpt-4o-mini",
+        github_vision_model: str = "openai/gpt-4o-mini",
         mistral_model: str = "mistral-small-latest",
         openrouter_text_model: str = "openrouter/free",
         openrouter_vision_model: str = "openrouter/free",
@@ -72,11 +104,22 @@ class FreeTierLLMRouter:
     ):
         self.gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.groq_key = os.getenv("GROQ_API_KEY", "").strip()
-        self.mistral_key = os.getenv("MISTRAL_API_KEY", "").strip()
+        self.nvidia_key = os.getenv("NVIDIA_API_KEY", "").strip()
+        self.github_key = os.getenv("GITHUB_TOKEN", "").strip()
         self.openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        # Mistral free tier retired (HTTP 402 billing required); kept ignored for backward compatibility.
+        self.mistral_key = ""
 
         self.gemini_model = gemini_model
+        self.gemini_fallback_models = list(
+            gemini_fallback_models if gemini_fallback_models is not None else DEFAULT_GEMINI_FALLBACK_MODELS
+        )
         self.groq_model = groq_model
+        self.groq_vision_model = groq_vision_model
+        self.nvidia_text_model = nvidia_text_model
+        self.nvidia_vision_model = nvidia_vision_model
+        self.github_text_model = github_text_model
+        self.github_vision_model = github_vision_model
         self.mistral_model = mistral_model
         self.openrouter_text_model = openrouter_text_model
         self.openrouter_vision_model = openrouter_vision_model
@@ -85,29 +128,33 @@ class FreeTierLLMRouter:
         self.timeout_sec = timeout_sec
         self._last_call_ts: float = 0.0
         self._ssl_ctx = build_ssl_context()
-        # Circuit breaker: permanent disables vs transient 60s half-open cooldown
+        # Circuit breaker: permanent disables vs transient/503 half-open cooldown
         self._disabled_providers: Dict[str, str] = {}
         self._cooldown_until: Dict[str, float] = {}
         self._consecutive_failures: Dict[str, int] = {}
         self.transient_cooldown_sec: float = 60.0
+        self.spike_cooldown_sec: float = 180.0
 
     def _is_permanent_or_quota_error(self, err_msg: str) -> bool:
         low = err_msg.lower()
         triggers = (
             "404", "not_found", "model_decommissioned", "model_not_found",
             "401", "403", "api_key_invalid", "invalid api key", "unauthorized",
+            "402", "payment required", "billing_no_api_budget", "billing",
+            "subscription", "insufficient_quota", "credits",
             "resource_exhausted", "daily limit", "quota",
         )
         return any(t in low for t in triggers)
 
     def _is_provider_available(self, provider: str) -> bool:
+        if provider == "mistral":
+            return False
         if provider in self._disabled_providers:
             return False
         until = self._cooldown_until.get(provider)
         if until is not None:
             if time.monotonic() < until:
                 return False
-            # Half-open cooldown expired -> allow provider to recover
             self._cooldown_until.pop(provider, None)
             self._consecutive_failures[provider] = 0
         return True
@@ -118,22 +165,23 @@ class FreeTierLLMRouter:
 
     def _record_failure(self, provider: str, err_msg: str, log_callback=None):
         low = err_msg.lower()
-        # Transient 503 / high-demand spikes shouldn't immediately kill a healthy provider
         is_transient_503 = "503" in low or "unavailable" in low or "high demand" in low
         count = self._consecutive_failures.get(provider, 0) + 1
         self._consecutive_failures[provider] = count
         if self._is_permanent_or_quota_error(err_msg):
-            self._disabled_providers[provider] = "quota/auth/model error"
+            self._disabled_providers[provider] = "quota/billing/auth/model error"
             if log_callback:
-                log_callback(f"     ⚡ Circuit breaker: disabling '{provider}' for rest of run (quota/auth/model error).")
+                log_callback(f"     ⚡ Circuit breaker: disabling '{provider}' for rest of run (quota/billing/auth error).")
             return
-        threshold = 4 if is_transient_503 else 2
+        threshold = 3 if is_transient_503 else 2
         if count >= threshold:
-            self._cooldown_until[provider] = time.monotonic() + self.transient_cooldown_sec
+            cooldown = self.spike_cooldown_sec if is_transient_503 else self.transient_cooldown_sec
+            self._cooldown_until[provider] = time.monotonic() + cooldown
             if log_callback:
+                reason = "503 spike" if is_transient_503 else "transient"
                 log_callback(
-                    f"     ⚡ Circuit breaker: cooling down '{provider}' for {int(self.transient_cooldown_sec)}s "
-                    f"({count} consecutive transient errors)."
+                    f"     ⚡ Circuit breaker: cooling down '{provider}' for {int(cooldown)}s "
+                    f"({count} consecutive {reason} errors)."
                 )
 
     def available_text_providers(self) -> List[str]:
@@ -142,8 +190,10 @@ class FreeTierLLMRouter:
             providers.append("groq")
         if self.gemini_key and self._is_provider_available("gemini"):
             providers.append("gemini")
-        if self.mistral_key and self._is_provider_available("mistral"):
-            providers.append("mistral")
+        if self.nvidia_key and self._is_provider_available("nvidia"):
+            providers.append("nvidia")
+        if self.github_key and self._is_provider_available("github"):
+            providers.append("github")
         if self.openrouter_key and self._is_provider_available("openrouter"):
             providers.append("openrouter")
         return providers
@@ -152,8 +202,12 @@ class FreeTierLLMRouter:
         providers: List[str] = []
         if self.gemini_key and self._is_provider_available("gemini"):
             providers.append("gemini")
-        if self.mistral_key and self._is_provider_available("mistral"):
-            providers.append("mistral")
+        if self.groq_key and self._is_provider_available("groq"):
+            providers.append("groq")
+        if self.nvidia_key and self._is_provider_available("nvidia"):
+            providers.append("nvidia")
+        if self.github_key and self._is_provider_available("github"):
+            providers.append("github")
         if self.openrouter_key and self._is_provider_available("openrouter"):
             providers.append("openrouter")
         return providers
@@ -165,7 +219,7 @@ class FreeTierLLMRouter:
         now = time.monotonic()
         elapsed = now - self._last_call_ts
         if self._last_call_ts > 0 and elapsed < self.min_delay_sec:
-            wait = self.min_delay_sec - elapsed
+            wait = (self.min_delay_sec - elapsed) + random.uniform(0.0, 1.0)
             if log_callback and wait >= 0.5:
                 log_callback(f"     ⏳ Rate-limit spacing ({wait:.1f}s)...")
             time.sleep(wait)
@@ -205,7 +259,7 @@ class FreeTierLLMRouter:
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "MicrostockGenerator/2.0",
+            "User-Agent": "MicrostockGenerator/3.2",
         }
         if extra_headers:
             headers.update(extra_headers)
@@ -224,6 +278,62 @@ class FreeTierLLMRouter:
         data = self._http_post_json(endpoint, payload, headers)
         return data["choices"][0]["message"]["content"]
 
+    def _call_openai_compat_candidates(
+        self,
+        endpoint: str,
+        api_key: str,
+        models: List[str],
+        system_prompt: str,
+        user_content: Any,
+        expect_json: bool = True,
+        allow_no_json_fallback: bool = True,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> str:
+        """Try an ordered list of OpenAI-compatible models until one succeeds or a fatal error occurs."""
+        raw: Optional[str] = None
+        last_err: Optional[Exception] = None
+        for model in models:
+            try:
+                raw = self._call_openai_compat(
+                    endpoint=endpoint,
+                    api_key=api_key,
+                    model=model,
+                    system_prompt=system_prompt,
+                    user_content=user_content,
+                    expect_json=expect_json,
+                    extra_headers=extra_headers,
+                )
+                return raw
+            except Exception as err:
+                last_err = err
+                low = str(err).lower()
+                if expect_json and allow_no_json_fallback and (
+                    "response_format" in low or "json_object" in low or "400" in low
+                ):
+                    try:
+                        return self._call_openai_compat(
+                            endpoint=endpoint,
+                            api_key=api_key,
+                            model=model,
+                            system_prompt=system_prompt,
+                            user_content=user_content,
+                            expect_json=False,
+                            extra_headers=extra_headers,
+                        )
+                    except Exception as inner_err:
+                        last_err = inner_err
+                        low = str(inner_err).lower()
+                if any(
+                    tok in low
+                    for tok in (
+                        "404", "not_found", "model_decommissioned", "model_not_found",
+                        "unavailable for free", "does not support", "bad request", "400",
+                    )
+                ):
+                    continue
+                raise
+        raise last_err or RuntimeError("All candidate models failed")
+
     def _call_gemini(
         self,
         system_prompt: str,
@@ -231,8 +341,10 @@ class FreeTierLLMRouter:
         image_bytes: Optional[bytes] = None,
         mime_type: str = "image/jpeg",
         expect_json: bool = True,
+        model_override: Optional[str] = None,
     ) -> str:
         """Calls Gemini Free Tier via google-genai SDK (or REST fallback)."""
+        model_name = model_override or self.gemini_model
         try:
             from google import genai
             from google.genai import types
@@ -253,16 +365,15 @@ class FreeTierLLMRouter:
                 cfg_kwargs["response_mime_type"] = "application/json"
 
             response = client.models.generate_content(
-                model=self.gemini_model,
+                model=model_name,
                 contents=contents,
                 config=types.GenerateContentConfig(**cfg_kwargs),
             )
             return (response.text or "").strip()
         except ImportError:
-            # Pure REST fallback if google-genai is not installed (key passed in header, never in URL)
             url = (
                 f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{self.gemini_model}:generateContent"
+                f"{model_name}:generateContent"
             )
             parts: List[Dict[str, Any]] = [{"text": user_text}]
             if image_bytes is not None:
@@ -290,6 +401,64 @@ class FreeTierLLMRouter:
             )
             return data["candidates"][0]["content"]["parts"][0]["text"]
 
+    def _call_gemini_with_fallbacks(
+        self,
+        system_prompt: str,
+        user_text: str,
+        image_bytes: Optional[bytes] = None,
+        mime_type: str = "image/jpeg",
+        expect_json: bool = True,
+        log_callback=None,
+    ) -> str:
+        """Call primary Gemini model, retrying once on 503 and falling back to Flash-Lite models."""
+        candidates = _dedupe_models(self.gemini_model, self.gemini_fallback_models)
+        last_err: Optional[Exception] = None
+        for idx, model_name in enumerate(candidates):
+            try:
+                return self._call_gemini(
+                    system_prompt=system_prompt,
+                    user_text=user_text,
+                    image_bytes=image_bytes,
+                    mime_type=mime_type,
+                    expect_json=expect_json,
+                    model_override=model_name,
+                )
+            except Exception as ge:
+                last_err = ge
+                low = str(ge).lower()
+                if any(auth in low for auth in ("401", "403", "api_key_invalid", "invalid api key", "unauthorized")):
+                    raise
+                is_spike = any(tok in low for tok in ("503", "unavailable", "high demand", "overloaded"))
+                if idx == 0 and is_spike:
+                    retry_delay = 2.0 + random.uniform(0.2, 1.0)
+                    if log_callback:
+                        log_callback(
+                            f"     ⏳ Gemini '{model_name}' 503 high-demand spike — retrying once in {retry_delay:.1f}s..."
+                        )
+                    time.sleep(retry_delay)
+                    try:
+                        return self._call_gemini(
+                            system_prompt=system_prompt,
+                            user_text=user_text,
+                            image_bytes=image_bytes,
+                            mime_type=mime_type,
+                            expect_json=expect_json,
+                            model_override=model_name,
+                        )
+                    except Exception as ge_retry:
+                        last_err = ge_retry
+                        low = str(ge_retry).lower()
+                        is_spike = any(tok in low for tok in ("503", "unavailable", "high demand", "overloaded"))
+                can_try_next = idx + 1 < len(candidates) and (
+                    is_spike or any(tok in low for tok in ("404", "not_found", "resource_exhausted", "429"))
+                )
+                if can_try_next:
+                    if log_callback:
+                        log_callback(f"     ↳ Falling back to Gemini '{candidates[idx + 1]}'...")
+                    continue
+                raise
+        raise last_err or RuntimeError("All Gemini models unavailable")
+
     def generate_json_text(
         self,
         system_prompt: str,
@@ -298,7 +467,7 @@ class FreeTierLLMRouter:
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         """
         Try free-tier text providers in priority order:
-        Groq -> Gemini Flash -> Mistral -> OpenRouter :free.
+        Groq -> Gemini -> NVIDIA NIM -> GitHub Models -> OpenRouter :free.
         Returns (parsed_json_or_None, provider_name).
         """
         providers = self.available_text_providers()
@@ -311,74 +480,55 @@ class FreeTierLLMRouter:
             model_label = {
                 "groq": self.groq_model,
                 "gemini": self.gemini_model,
-                "mistral": self.mistral_model,
+                "nvidia": self.nvidia_text_model,
+                "github": self.github_text_model,
                 "openrouter": self.openrouter_text_model,
             }.get(provider, provider)
             if log_callback:
                 log_callback(f"     ↳ Calling '{provider}' (model={model_label}, timeout={self.timeout_sec}s)...")
             try:
                 if provider == "groq":
-                    groq_candidates = [self.groq_model]
-                    for alt in ("openai/gpt-oss-120b", "openai/gpt-oss-20b"):
-                        if alt not in groq_candidates:
-                            groq_candidates.append(alt)
-                    raw = None
-                    last_groq_err = None
-                    for gm in groq_candidates:
-                        try:
-                            raw = self._call_openai_compat(
-                                "https://api.groq.com/openai/v1/chat/completions",
-                                self.groq_key,
-                                gm,
-                                system_prompt,
-                                user_prompt,
-                                expect_json=True,
-                            )
-                            break
-                        except Exception as ge:
-                            last_groq_err = ge
-                            if "404" in str(ge) or "model_decommissioned" in str(ge) or "model_not_found" in str(ge):
-                                continue
-                            raise
-                    if raw is None:
-                        raise last_groq_err or RuntimeError("Groq models unavailable")
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://api.groq.com/openai/v1/chat/completions",
+                        api_key=self.groq_key,
+                        models=_dedupe_models(self.groq_model, "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"),
+                        system_prompt=system_prompt,
+                        user_content=user_prompt,
+                        expect_json=True,
+                    )
                 elif provider == "gemini":
-                    try:
-                        raw = self._call_gemini(
-                            system_prompt=system_prompt,
-                            user_text=user_prompt,
-                            image_bytes=None,
-                            expect_json=True,
-                        )
-                    except Exception as ge:
-                        if "503" in str(ge) or "UNAVAILABLE" in str(ge):
-                            if log_callback:
-                                log_callback("     ⏳ Gemini text 503 spike — retrying once in 4s...")
-                            time.sleep(4.0)
-                            raw = self._call_gemini(
-                                system_prompt=system_prompt,
-                                user_text=user_prompt,
-                                image_bytes=None,
-                                expect_json=True,
-                            )
-                        else:
-                            raise
-                elif provider == "mistral":
-                    raw = self._call_openai_compat(
-                        "https://api.mistral.ai/v1/chat/completions",
-                        self.mistral_key,
-                        self.mistral_model,
-                        system_prompt,
-                        user_prompt,
+                    raw = self._call_gemini_with_fallbacks(
+                        system_prompt=system_prompt,
+                        user_text=user_prompt,
+                        image_bytes=None,
+                        expect_json=True,
+                        log_callback=log_callback,
+                    )
+                elif provider == "nvidia":
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://integrate.api.nvidia.com/v1/chat/completions",
+                        api_key=self.nvidia_key,
+                        models=_dedupe_models(self.nvidia_text_model, "qwen/qwen3.8-27b", "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+                        system_prompt=system_prompt,
+                        user_content=user_prompt,
+                        expect_json=False,
+                    )
+                elif provider == "github":
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://models.github.ai/inference/chat/completions",
+                        api_key=self.github_key,
+                        models=_dedupe_models(self.github_text_model, "openai/gpt-4o-mini"),
+                        system_prompt=system_prompt,
+                        user_content=user_prompt,
                         expect_json=True,
                     )
                 elif provider == "openrouter":
-                    raw = self._call_openai_compat(
-                        "https://openrouter.ai/api/v1/chat/completions",
-                        self.openrouter_key,
-                        self.openrouter_text_model,
-                        system_prompt,
-                        user_prompt,
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://openrouter.ai/api/v1/chat/completions",
+                        api_key=self.openrouter_key,
+                        models=_dedupe_models(self.openrouter_text_model, "openrouter/free"),
+                        system_prompt=system_prompt,
+                        user_content=user_prompt,
                         expect_json=True,
                         extra_headers={"HTTP-Referer": "https://localhost", "X-Title": "MicrostockGenerator"},
                     )
@@ -415,92 +565,90 @@ class FreeTierLLMRouter:
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         """
         Try free-tier Vision providers in priority order:
-        Gemini Flash Free -> OpenRouter Vision :free.
+        Gemini Flash/Lite -> Groq Vision -> NVIDIA NIM -> GitHub Models -> OpenRouter :free.
         Returns (parsed_json_or_None, provider_name).
         """
         providers = self.available_vision_providers()
         if not providers:
             return None, "offline_fallback"
 
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        openai_vision_content = [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}},
+        ]
+
         for provider in providers:
             self._throttle(log_callback=log_callback)
             t0 = time.monotonic()
             model_label = {
                 "gemini": self.gemini_model,
-                "mistral": self.mistral_model,
+                "groq": self.groq_vision_model,
+                "nvidia": self.nvidia_vision_model,
+                "github": self.github_vision_model,
                 "openrouter": self.openrouter_vision_model,
             }.get(provider, provider)
             if log_callback:
                 log_callback(f"     ↳ Calling vision '{provider}' (model={model_label}, timeout={self.timeout_sec}s)...")
             try:
                 if provider == "gemini":
-                    try:
-                        raw = self._call_gemini(
-                            system_prompt=system_prompt,
-                            user_text=user_prompt,
-                            image_bytes=image_bytes,
-                            mime_type=mime_type,
-                            expect_json=True,
-                        )
-                    except Exception as ge:
-                        if "503" in str(ge) or "UNAVAILABLE" in str(ge):
-                            if log_callback:
-                                log_callback("     ⏳ Gemini 503 high-demand spike — retrying once in 4s...")
-                            time.sleep(4.0)
-                            raw = self._call_gemini(
-                                system_prompt=system_prompt,
-                                user_text=user_prompt,
-                                image_bytes=image_bytes,
-                                mime_type=mime_type,
-                                expect_json=True,
-                            )
-                        else:
-                            raise
-                elif provider == "mistral":
-                    b64 = base64.b64encode(image_bytes).decode("ascii")
-                    user_content = [
-                        {"type": "text", "text": user_prompt},
-                        {"type": "image_url", "image_url": f"data:{mime_type};base64,{b64}"},
-                    ]
-                    raw = self._call_openai_compat(
-                        "https://api.mistral.ai/v1/chat/completions",
-                        self.mistral_key,
-                        self.mistral_model,
-                        system_prompt,
-                        user_content,
+                    raw = self._call_gemini_with_fallbacks(
+                        system_prompt=system_prompt,
+                        user_text=user_prompt,
+                        image_bytes=image_bytes,
+                        mime_type=mime_type,
+                        expect_json=True,
+                        log_callback=log_callback,
+                    )
+                elif provider == "groq":
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://api.groq.com/openai/v1/chat/completions",
+                        api_key=self.groq_key,
+                        models=_dedupe_models(self.groq_vision_model, "qwen/qwen3.8-27b"),
+                        system_prompt=system_prompt,
+                        user_content=openai_vision_content,
+                        expect_json=True,
+                    )
+                elif provider == "nvidia":
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://integrate.api.nvidia.com/v1/chat/completions",
+                        api_key=self.nvidia_key,
+                        models=_dedupe_models(
+                            self.nvidia_vision_model,
+                            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                            "google/gemma-4-31b-it",
+                            "meta/llama-3.2-90b-vision-instruct",
+                        ),
+                        system_prompt=system_prompt,
+                        user_content=openai_vision_content,
+                        expect_json=False,
+                    )
+                elif provider == "github":
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://models.github.ai/inference/chat/completions",
+                        api_key=self.github_key,
+                        models=_dedupe_models(self.github_vision_model, "openai/gpt-4o-mini", "openai/gpt-4o"),
+                        system_prompt=system_prompt,
+                        user_content=openai_vision_content,
                         expect_json=True,
                     )
                 elif provider == "openrouter":
-                    b64 = base64.b64encode(image_bytes).decode("ascii")
-                    user_content = [
-                        {"type": "text", "text": user_prompt},
-                        {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}},
-                    ]
-                    or_candidates = [self.openrouter_vision_model]
-                    for alt in ("openrouter/free", "nvidia/nemotron-nano-12b-v2-vl:free", "google/gemma-4-31b-it:free"):
-                        if alt not in or_candidates:
-                            or_candidates.append(alt)
-                    raw = None
-                    last_or_err = None
-                    for om in or_candidates:
-                        try:
-                            raw = self._call_openai_compat(
-                                "https://openrouter.ai/api/v1/chat/completions",
-                                self.openrouter_key,
-                                om,
-                                system_prompt,
-                                user_content,
-                                expect_json=False,
-                                extra_headers={"HTTP-Referer": "https://localhost", "X-Title": "MicrostockGenerator"},
-                            )
-                            break
-                        except Exception as oe:
-                            last_or_err = oe
-                            if "404" in str(oe) or "unavailable for free" in str(oe).lower():
-                                continue
-                            raise
-                    if raw is None:
-                        raise last_or_err or RuntimeError("OpenRouter free vision models unavailable")
+                    raw = self._call_openai_compat_candidates(
+                        endpoint="https://openrouter.ai/api/v1/chat/completions",
+                        api_key=self.openrouter_key,
+                        models=_dedupe_models(
+                            self.openrouter_vision_model,
+                            "openrouter/free",
+                            "nvidia/nemotron-3.5-super-vl:free",
+                            "google/gemma-4-31b-it:free",
+                            "google/gemma-4-26b-a4b-it:free",
+                            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+                        ),
+                        system_prompt=system_prompt,
+                        user_content=openai_vision_content,
+                        expect_json=False,
+                        extra_headers={"HTTP-Referer": "https://localhost", "X-Title": "MicrostockGenerator"},
+                    )
                 else:
                     continue
 

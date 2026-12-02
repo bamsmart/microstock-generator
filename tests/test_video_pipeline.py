@@ -128,7 +128,8 @@ def test_run_video_research_offline_and_anti_repeat(tmp_path):
     router = FreeTierLLMRouter()
     router.gemini_key = ""
     router.groq_key = ""
-    router.mistral_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = ""
     researcher = HighDemandResearcher(llm_router=router)
 
@@ -142,13 +143,13 @@ def test_run_video_research_offline_and_anti_repeat(tmp_path):
     assert res1["count"] == 6
     assert res1["txt_path"].exists()
     assert res1["json_path"].exists()
-    assert res1["txt_path"].name.startswith("prompts_video_")
+    assert res1["txt_path"].name.startswith("prompts_video_mov_")
 
     payload = json.loads(res1["json_path"].read_text(encoding="utf-8"))
     assert payload["mode"] == "video"
     assert len(payload["prompts"]) == 6
     for p in payload["prompts"]:
-        assert p["suggested_filename"].endswith(".mp4")
+        assert p["suggested_filename"].endswith(".mov")
         assert len(p["suggested_filename"]) <= 30
 
     # Second run on same day must avoid repeating subjects from first run
@@ -353,7 +354,8 @@ def test_local_metadata_and_vision_auditor_video_offline(tmp_path):
     router = FreeTierLLMRouter()
     router.gemini_key = ""
     router.groq_key = ""
-    router.mistral_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = ""
     auditor = VisionQAAuditor(cfg, llm_router=router)
     strip = tmp_path / "strip.jpg"
@@ -407,6 +409,7 @@ def test_coordinator_video_end_to_end_and_mixed_batch_csv(tmp_path):
     cfg.enable_ai_qa = False
     cfg.enable_vision_metadata = False
     cfg.semantic_audit_enabled = False
+    cfg.enable_quantitative_qc = False
 
     coordinator = PipelineCoordinator(cfg)
 
@@ -488,15 +491,20 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
     assert sum(len(ev["scene"]) for ev in res["events"]) == 15
     assert sum(len(ev["isolated"]) for ev in res["events"]) == 15
     assert sum(len(ev["video"]) for ev in res["events"]) == 15
-    assert res["txt_path"].exists()
+    assert res["scene_txt_path"].exists()
+    assert res["isolated_txt_path"].exists()
+    assert res["video_txt_path"].exists()
     assert res["json_path"].exists()
-    # Strictly ONE unified .txt and ONE .json file created
-    assert len(list(cfg.prompts_dir.glob("prompts_*.txt"))) == 1
+    # Strictly 3 tool-specific .txt files (scene_jpg, isolated_png, video_mov) and 1 .json file created
+    assert len(list(cfg.prompts_dir.glob("prompts_*.txt"))) == 3
     assert len(list(cfg.prompts_dir.glob("prompts_*.json"))) == 1
     for ev in res["events"]:
         assert len(ev["scene"]) == 3
         assert len(ev["isolated"]) == 3
         assert len(ev["video"]) == 3
+        assert all(p["suggested_filename"].endswith(".jpg") for p in ev["scene"])
+        assert all(p["suggested_filename"].endswith(".png") for p in ev["isolated"])
+        assert all(p["suggested_filename"].endswith(".mov") for p in ev["video"])
 
 
 def test_global_events_catalog_edge_safe_and_complete():
@@ -521,7 +529,8 @@ def test_daily_global_events_never_repeat_across_5_days(tmp_path):
     router = FreeTierLLMRouter()
     router.gemini_key = ""
     router.groq_key = ""
-    router.mistral_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = ""
     researcher = HighDemandResearcher(llm_router=router)
 
@@ -554,7 +563,8 @@ def test_niche_spotlight_lunar_new_year_2027_3_3_3(tmp_path):
     router = FreeTierLLMRouter()
     router.gemini_key = ""
     router.groq_key = ""
-    router.mistral_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = ""
     researcher = HighDemandResearcher(llm_router=router)
 
@@ -575,10 +585,12 @@ def test_niche_spotlight_lunar_new_year_2027_3_3_3(tmp_path):
     assert len(ev["isolated"]) == 3
     assert len(ev["video"]) == 3
 
-    txt_content = res["txt_path"].read_text(encoding="utf-8")
-    assert "PART A: 3 FULL-SCENE" in txt_content
-    assert "PART B: 3 EDGE-SAFE ISOLATED" in txt_content
-    assert "PART C: 3 GOOGLE FLOW (VEO) VIDEOS" in txt_content
+    scene_txt = res["scene_txt_path"].read_text(encoding="utf-8")
+    iso_txt = res["isolated_txt_path"].read_text(encoding="utf-8")
+    vid_txt = res["video_txt_path"].read_text(encoding="utf-8")
+    assert "FOR GEMINI" in scene_txt and "3:2" in scene_txt and ".jpg" in scene_txt
+    assert "FOR GOOGLE FLOW" in iso_txt and "#FFFFFF" in iso_txt and ".png" in iso_txt
+    assert "FOR GOOGLE FLOW (VEO)" in vid_txt and ".mov" in vid_txt
     for p in res["prompts"]:
         assert len(p["suggested_filename"]) <= 30
 

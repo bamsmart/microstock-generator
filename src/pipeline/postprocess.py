@@ -46,6 +46,64 @@ def downsample_to_target_mp(img: Image.Image, target_max_mp: float) -> Tuple[Ima
     return img.resize((new_w, new_h), Image.Resampling.LANCZOS), True
 
 
+def flatten_white_matte_background(rgb: np.ndarray, threshold: int = 250) -> np.ndarray:
+    """
+    Automatic White Matte Correction (T2.2):
+    Flatten pixels where R, G, and B are all > threshold (default 250) to pure #FFFFFF
+    before segmentation and PyMatting to remove subtle studio gradients.
+    """
+    if rgb.size == 0:
+        return rgb
+    out = rgb.copy()
+    mask = (out[:, :, 0] > threshold) & (out[:, :, 1] > threshold) & (out[:, :, 2] > threshold)
+    out[mask] = [255, 255, 255]
+    return out
+
+
+def apply_unsharp_mask_file(
+    input_path: Path,
+    output_path: Path,
+    radius: float = 1.0,
+    amount: float = 0.5,
+) -> bool:
+    """
+    Pre-upscale Unsharp Mask sharpening (T2.3):
+    Applies gentle sharpening to a temporary copy without mutating the raw source file.
+    Preserves alpha channel untouched when input is RGBA.
+    """
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(input_path) as raw_img:
+            img = ImageOps.exif_transpose(raw_img)
+            has_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
+            if has_alpha:
+                rgba = np.array(img.convert("RGBA"))
+                rgb = rgba[:, :, :3]
+                alpha = rgba[:, :, 3]
+            else:
+                rgb = np.array(img.convert("RGB"))
+                alpha = None
+
+        sigma = max(0.1, float(radius))
+        amt = max(0.0, float(amount))
+        blurred = cv2.GaussianBlur(rgb, (0, 0), sigmaX=sigma)
+        sharpened_rgb = cv2.addWeighted(rgb, 1.0 + amt, blurred, -amt, 0)
+
+        if alpha is not None:
+            out_img = Image.fromarray(np.dstack((sharpened_rgb, alpha)), mode="RGBA")
+        else:
+            out_img = Image.fromarray(sharpened_rgb, mode="RGB")
+
+        ext = output_path.suffix.lower()
+        if ext in (".jpg", ".jpeg"):
+            out_img.convert("RGB").save(output_path, format="JPEG", quality=98, subsampling=0)
+        else:
+            out_img.save(output_path, format="PNG")
+        return True
+    except Exception:
+        return False
+
+
 def recover_foreground_pymatting(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     """
     MIT PyMatting Multi-Level Foreground Estimation on semi-transparent fringe pixels:
@@ -568,6 +626,12 @@ class PostProcessor:
                     sw, sh = raw_img.size
                     log_callback(f"  🎯 Lanczos supersampling -> {sw}x{sh} ({(sw * sh) / 1e6:.2f} MP crisp 100% zoom)")
                 raw_rgb = np.array(raw_img.convert("RGB"))
+                if getattr(self.config, "flatten_white_matte", True):
+                    raw_rgb = flatten_white_matte_background(
+                        raw_rgb,
+                        threshold=int(getattr(self.config, "white_matte_threshold", 250)),
+                    )
+                    raw_img = Image.fromarray(raw_rgb, mode="RGB")
                 session = self.get_bg_session(log_callback=log_callback)
                 res = rembg.remove(raw_img, session=session, alpha_matting=False)
                 if isinstance(res, Image.Image):

@@ -12,7 +12,7 @@ Contains:
 
 import re
 from datetime import date
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Isolated (cutout) studio recipe — research-based (Adobe Stock quality standards)
@@ -135,6 +135,107 @@ def assess_commercial_ai_risk(prompt: str, subject: str = "", asset_type: str = 
     return hits
 
 
+ISOLATED_POSITIVE_DEFECT_TERMS: Dict[str, str] = {
+    "drop shadow": "un-negated drop shadow",
+    "cast shadow": "un-negated cast shadow",
+    "shadow": "un-negated shadow",
+    "shadows": "un-negated shadows",
+    "floor reflection": "un-negated floor reflection",
+    "reflection": "un-negated reflection",
+    "gradient background": "un-negated gradient background",
+    "background gradient": "un-negated gradient background",
+    "vignette": "un-negated vignette",
+    "depth of field": "shallow depth of field blur",
+    "shallow depth": "shallow depth of field blur",
+    "blur": "blur term",
+    "blurry": "blurry term",
+}
+
+
+def assess_isolated_defect_terms(prompt: str) -> List[str]:
+    """Detect un-negated shadow/reflection/gradient/blur terms in an isolated prompt."""
+    low = (prompt or "").lower()
+    # Strip negated clauses like "no drop shadows, no cast shadows, no gradient, without blur"
+    cleaned = re.sub(r"\b(?:no|without|zero)\s+[a-z\- ]{0,35}?(?=,|\.|$)", " ", low)
+    hits: List[str] = []
+    for term, reason in ISOLATED_POSITIVE_DEFECT_TERMS.items():
+        if re.search(rf"\b{re.escape(term)}\b", cleaned) and reason not in hits:
+            hits.append(reason)
+    return hits
+
+
+def validate_single_prompt(entry: Dict[str, Any]) -> List[str]:
+    """
+    Validate a single Step-1 prompt entry against SKILL v3.2 commercial and edge-safe rules.
+    Returns a list of violation descriptions (empty = compliant).
+    """
+    from .compliance import AI_PROMPT_BUZZWORDS, FORBIDDEN_KEYWORDS, PROTECTED_LANDMARKS
+
+    asset_type = str(entry.get("asset_type", "scene")).strip().lower()
+    subject = str(entry.get("subject", "")).strip()
+    prompt = str(entry.get("prompt", "")).strip()
+    combined = f"{subject} {prompt}".strip()
+    low_prompt = prompt.lower()
+    low_combined = combined.lower()
+
+    issues: List[str] = []
+    if not prompt:
+        issues.append("empty prompt")
+        return issues
+
+    # Banned brands, artists, landmarks, AI plastic buzzwords
+    for term in sorted(FORBIDDEN_KEYWORDS | PROTECTED_LANDMARKS | AI_PROMPT_BUZZWORDS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(term)}\b", low_combined):
+            issues.append(f"banned term '{term}'")
+
+    # Commercial human/text risks
+    for r in assess_commercial_ai_risk(prompt, subject=subject, asset_type=asset_type):
+        if r not in issues:
+            issues.append(r)
+
+    if asset_type == "isolated":
+        for r in assess_isolation_risk(combined):
+            msg = f"isolated edge-risk: {r}"
+            if msg not in issues:
+                issues.append(msg)
+        for r in assess_isolated_defect_terms(prompt):
+            msg = f"isolated studio violation: {r}"
+            if msg not in issues:
+                issues.append(msg)
+        if "#ffffff" not in low_prompt and "white background" not in low_prompt:
+            issues.append("missing pure white background (#FFFFFF) studio specification")
+
+    return issues
+
+
+def validate_prompt_pack(prompts: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Validate all generated prompts from Step 1 against SKILL v3.2 rules.
+    Returns summary report with flagged items for revision logging.
+    """
+    flagged: List[Dict[str, Any]] = []
+    for idx, entry in enumerate(prompts, start=1):
+        issues = validate_single_prompt(entry)
+        if issues:
+            flagged.append(
+                {
+                    "index": idx,
+                    "asset_type": str(entry.get("asset_type", "scene")),
+                    "subject": str(entry.get("subject", entry.get("theme", f"prompt_{idx}"))),
+                    "suggested_filename": str(entry.get("suggested_filename", "")),
+                    "issues": issues,
+                }
+            )
+    total = len(prompts)
+    return {
+        "total": total,
+        "valid": total - len(flagged),
+        "flagged_count": len(flagged),
+        "passed": len(flagged) == 0,
+        "issues": flagged,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Offline combinatorial library (fallback when no LLM key is configured)
 # months: [] = evergreen, otherwise preferred calendar months (1-12)
@@ -163,7 +264,7 @@ ISOLATED_SUBJECTS: List[Dict] = [
     {"subject": "3D clay green four-leaf clover", "buyer": "St. Patrick's Day promos, luck concepts", "months": [2, 3]},
     {"subject": "galvanized metal watering can", "buyer": "Garden centers, spring campaigns", "months": [3, 4, 5]},
     {"subject": "yellow safety hard hat", "buyer": "Construction, engineering, industry", "months": []},
-    {"subject": "white desktop calculator with gray buttons on a dark slate tray", "buyer": "Tax season, accounting, finance", "months": [2, 3, 4]},
+    {"subject": "matte charcoal slate desktop calculator with warm brass buttons", "buyer": "Tax season, accounting, finance", "months": [2, 3, 4]},
     {"subject": "terracotta pot with a compact jade succulent", "buyer": "Houseplant shops, interior decor", "months": [3, 4]},
     {"subject": "orange pumpkin with a curled green stem", "buyer": "Autumn & Halloween retail", "months": [9, 10]},
     {"subject": "glossy dark chocolate bar segment block", "buyer": "Confectionery, Valentine's, desserts", "months": [1, 2]},
@@ -231,7 +332,7 @@ def build_offline_isolated_prompt(subject: str, view: str) -> str:
         "shot with a 100mm macro lens at f/11 for edge-to-edge sharp focus, "
         "centered and fully in frame, full uncropped silhouette with about 12% clean margin on all sides, "
         "no drop shadows, no cast shadows, no floor reflection, clean noise-free surfaces with natural micro-texture, "
-        "no props, no text, no logos, no watermarks"
+        "no floating particles, no loose fragments, no props, no text, no logos, no watermarks"
     )
 
 

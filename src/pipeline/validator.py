@@ -24,6 +24,7 @@ except ImportError:
     skimage_estimate_sigma = None
 
 from .config import PipelineConfig
+from .quantitative_qc import check_icc_color_profile, detect_outer_contour_halo_intensity
 
 Image.MAX_IMAGE_PIXELS = 250_000_000
 
@@ -155,6 +156,11 @@ class TechnicalValidator:
                 results["stats"]["mode"] = img.mode
                 results["stats"]["format"] = img.format
 
+                icc_info = check_icc_color_profile(img)
+                results["stats"]["color_profile"] = icc_info["status"]
+                if icc_info["warning"]:
+                    results["warnings"].append(icc_info["warning"])
+
                 # 3. Resolution check (4 MP <= MP <= 100 MP)
                 if mp < self.config.min_megapixels:
                     results["errors"].append(
@@ -245,6 +251,19 @@ class TechnicalValidator:
                         results["warnings"].append(
                             f"Possible white edge halo detected on cutout boundary (halo_score={halo_score:.2f} > {max_halo:.2f})."
                         )
+
+                    halo_outer = detect_outer_contour_halo_intensity(np_img, ring_px=3)
+                    results["stats"]["halo_outer_intensity"] = halo_outer
+                    max_halo_int = float(getattr(self.config, "quant_max_halo_intensity", 0.15))
+                    if halo_outer >= max_halo_int:
+                        msg = (
+                            f"halo_detected: outer 3px contour halo intensity {halo_outer:.3f} "
+                            f">= {max_halo_int:.2f}."
+                        )
+                        if getattr(self.config, "quant_reject_on_critical", True):
+                            results["errors"].append(msg)
+                        else:
+                            results["warnings"].append(msg)
 
         except Exception as e:
             results["errors"].append(f"Failed to read image file: {e}")

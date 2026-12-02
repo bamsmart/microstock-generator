@@ -33,6 +33,8 @@ from .prompt_library import (
     build_offline_scene_prompt,
     daily_niche_rotation,
     generate_offline_candidates,
+    validate_prompt_pack,
+    validate_single_prompt,
 )
 from .video_prompt_library import (
     VIDEO_CATEGORIES,
@@ -168,6 +170,42 @@ class HighDemandResearcher:
 
     def __init__(self, llm_router: Optional[FreeTierLLMRouter] = None):
         self.llm = llm_router or FreeTierLLMRouter()
+
+    @staticmethod
+    def _log_and_save_prompt_validation(
+        output_dir: Path,
+        prompts: List[Dict[str, Any]],
+        mode: str,
+        log_callback=print,
+    ) -> Dict[str, Any]:
+        """Run SKILL v3.2 prompt validation across generated prompts and append to prompt_validation_log.jsonl."""
+        report = validate_prompt_pack(prompts)
+        if report["passed"]:
+            log_callback(
+                f"✅ Prompt Validation ({mode}): {report['valid']}/{report['total']} prompt(s) passed SKILL v3.2 compliance."
+            )
+        else:
+            log_callback(
+                f"⚠️ Prompt Validation ({mode}): {report['flagged_count']} of {report['total']} prompt(s) flagged — please revise before generation:"
+            )
+            for item in report["issues"]:
+                log_callback(
+                    f"   • [{item['asset_type'].upper()}] {item['subject']}: {', '.join(item['issues'])}"
+                )
+
+        log_path = Path(output_dir) / "prompt_validation_log.jsonl"
+        record = {
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "mode": mode,
+            **report,
+        }
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+        return {**report, "log_path": str(log_path)}
 
     def run_research(
         self,
@@ -328,8 +366,7 @@ class HighDemandResearcher:
                     raw_fn_slug = str(item.get("filename_slug", "")).strip() or f"{folder_slug}_{idx:02d}"
                     suggested_filename = sanitize_filename(raw_fn_slug, ext=ext, max_len=30)
                     cleaned_prompt = _clean_prompt_forbidden(raw_prompt, asset_type=a_type)
-
-                    target_bucket.append({
+                    candidate_entry = {
                         "asset_type": a_type,
                         "aspect_ratio": "1:1" if a_type == "isolated" else "3:2",
                         "subject": subject,
@@ -339,7 +376,15 @@ class HighDemandResearcher:
                         "suggested_filename": suggested_filename,
                         "prompt": cleaned_prompt,
                         "negative_prompt": NEGATIVE_PROMPT_ISOLATED if a_type == "isolated" else NEGATIVE_PROMPT_SCENE,
-                    })
+                    }
+                    llm_issues = validate_single_prompt(candidate_entry)
+                    if llm_issues:
+                        log_callback(
+                            f"   ⚠️ Skipped non-compliant LLM prompt '{subject}' ({', '.join(llm_issues)})"
+                        )
+                        continue
+
+                    target_bucket.append(candidate_entry)
                     session_entries.append(history.make_entry(subject, theme, raw_prompt, a_type))
 
                 log_callback(
@@ -420,23 +465,49 @@ class HighDemandResearcher:
         history.save()
 
         prompts = scene_prompts + isolated_prompts
-
-        # Export copy-paste friendly .txt and structured .json
-        ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        txt_path = output_dir / f"prompts_{ts}.txt"
-        json_path = output_dir / f"prompts_{ts}.json"
-
-        self._write_copy_paste_txt(
-            txt_path=txt_path,
+        validation_report = self._log_and_save_prompt_validation(
+            output_dir=output_dir,
             prompts=prompts,
-            window_label=window_label,
-            horizon_min=horizon_days_min,
-            horizon_max=horizon_days_max,
-            history_count=len(history.entries),
-            retention_days=history_retention_days,
-            provider=provider_used,
-            niche_focus=niche_focus,
+            mode="research",
+            log_callback=log_callback,
         )
+
+        # Export 2 tool-specific .txt files (Scene JPG for Gemini, Isolated PNG for Google Flow) + JSON backup
+        ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        scene_txt_path = output_dir / f"prompts_scene_jpg_{ts}.txt"
+        isolated_txt_path = output_dir / f"prompts_isolated_png_{ts}.txt"
+        json_path = output_dir / f"prompts_{ts}.json"
+        written_txt_paths: List[Path] = []
+
+        if scene_prompts:
+            self._write_scene_gemini_txt(
+                txt_path=scene_txt_path,
+                prompts=scene_prompts,
+                window_label=window_label,
+                horizon_min=horizon_days_min,
+                horizon_max=horizon_days_max,
+                history_count=len(history.entries),
+                retention_days=history_retention_days,
+                provider=provider_used,
+                niche_focus=niche_focus,
+            )
+            written_txt_paths.append(scene_txt_path)
+
+        if isolated_prompts:
+            self._write_isolated_flow_txt(
+                txt_path=isolated_txt_path,
+                prompts=isolated_prompts,
+                window_label=window_label,
+                horizon_min=horizon_days_min,
+                horizon_max=horizon_days_max,
+                history_count=len(history.entries),
+                retention_days=history_retention_days,
+                provider=provider_used,
+                niche_focus=niche_focus,
+            )
+            written_txt_paths.append(isolated_txt_path)
+
+        primary_txt = written_txt_paths[0] if written_txt_paths else scene_txt_path
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(
                 {
@@ -446,6 +517,11 @@ class HighDemandResearcher:
                     "provider": provider_used,
                     "niche_focus": niche_focus,
                     "history_count": len(history.entries),
+                    "validation_report": validation_report,
+                    "txt_files": {
+                        "scene_jpg": str(scene_txt_path) if scene_prompts else None,
+                        "isolated_png": str(isolated_txt_path) if isolated_prompts else None,
+                    },
                     "prompts": prompts,
                 },
                 f,
@@ -453,20 +529,287 @@ class HighDemandResearcher:
                 ensure_ascii=False,
             )
 
-        log_callback(f"\n📝 Copy-Paste Prompt Pack saved to : {txt_path}")
-        log_callback(f"📦 Structured JSON backup saved to : {json_path}")
-        log_callback(f"🛡️  Anti-Repeat History updated    : {history.path} ({len(history.entries)} tracked)")
+        if scene_prompts:
+            log_callback(f"\n📝 [1/2] Scene JPG Prompts (Gemini)       : {scene_txt_path}")
+        if isolated_prompts:
+            log_callback(f"📝 [2/2] Isolated PNG Prompts (Google Flow): {isolated_txt_path}")
+        log_callback(f"📦 Structured JSON backup saved to         : {json_path}")
+        log_callback(f"🛡️  Anti-Repeat History updated            : {history.path} ({len(history.entries)} tracked)")
 
         return {
             "count": len(prompts),
             "provider": provider_used,
             "target_window": window_label,
-            "txt_path": txt_path,
+            "txt_path": primary_txt,
+            "scene_txt_path": scene_txt_path if scene_prompts else None,
+            "isolated_txt_path": isolated_txt_path if isolated_prompts else None,
+            "txt_paths": written_txt_paths,
             "json_path": json_path,
             "history_path": history.path,
             "history_count": len(history.entries),
+            "validation_report": validation_report,
             "prompts": prompts,
         }
+
+    @staticmethod
+    def _write_scene_gemini_txt(
+        txt_path: Path,
+        prompts: List[Dict[str, Any]],
+        window_label: str,
+        horizon_min: int,
+        horizon_max: int,
+        history_count: int,
+        retention_days: int,
+        provider: str,
+        niche_focus: Optional[str],
+        events_out: Optional[List[Dict[str, Any]]] = None,
+        regions: Optional[List[str]] = None,
+        live_trends: Optional[List[str]] = None,
+        event_history_count: Optional[int] = None,
+        event_cooldown_days: Optional[int] = None,
+    ):
+        total = sum(len(e.get("scene", [])) for e in events_out) if events_out else len(prompts)
+        lines = [
+            "======================================================================",
+            " FILE 1/3: FULL-SCENE COMMERCIAL JPEGs (.jpg) — FOR GEMINI (Aspect Ratio 3:2)",
+            f" Generated     : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f" Buyer Window  : {window_label} (H-{horizon_min} to H-{horizon_max})",
+            f" Total Prompts : {total} Scene Prompts (.jpg)",
+            f" Anti-Repeat   : {history_count} subjects ({retention_days}-day rolling memory)",
+            f" Engine        : {provider}",
+            f" Niche Focus   : {niche_focus or 'Auto Daily Commercial Rotation'}",
+        ]
+        if regions:
+            lines.append(
+                f" Global Trends : {', '.join(regions)} -> {', '.join((live_trends or [])[:5]) or 'Catalog Rotation'}"
+            )
+        if event_history_count is not None and event_cooldown_days is not None:
+            lines.append(f" Event Memory  : {event_history_count} events ({event_cooldown_days}-day cooldown)")
+        lines.extend([
+            "======================================================================",
+            "",
+            "GEMINI IMAGE GENERATION WORKFLOW (SCENE .JPG):",
+            " 1. Copy PROMPT (COPY BELOW) and paste directly into Gemini.",
+            "    (Wide 3:2 landscape framing & exclusions are embedded in natural English.)",
+            " 2. Save generated images into: ~/Desktop/microstock_generator/<folder_slug>/raw/",
+            "    (Any download filename is fine — Step 2 auto-converts to sRGB .jpg & renames to Suggested File.)",
+            " 3. Run Step 2 (Step2_Process_And_Metadata.command) for QC + Upscale + SEO + CSV.",
+            "",
+        ])
+
+        def _append_scene_item(idx: int, p: Dict[str, Any], prefix: str = ""):
+            raw_p = str(p.get("prompt", "")).strip()
+            display_prompt = raw_p if "3:2" in raw_p else f"{raw_p}, wide 3:2 horizontal aspect ratio"
+            tag = f"[{prefix}{idx:02d}]" if prefix else f"[{idx:02d}]"
+            lines.extend([
+                f"{tag} {p.get('subject', p.get('theme', 'Scene'))}",
+                f"Theme / Event : {p.get('theme', '')}",
+                f"Target Buyer  : {p.get('buyer', '')}",
+                f"Batch Folder  : {p.get('folder_slug', 'stock_batch')}/raw/",
+                f"Suggested File: {p.get('suggested_filename', '')}  (<= 30 chars, .jpg)",
+                f"Aspect Ratio  : {p.get('aspect_ratio', '3:2')}",
+                "PROMPT (COPY BELOW):",
+                display_prompt,
+                f"NEGATIVE PROMPT (Reference): {p.get('negative_prompt', NEGATIVE_PROMPT_SCENE)}",
+                "----------------------------------------------------------------------",
+                "",
+            ])
+
+        if events_out:
+            for ev_num, ev in enumerate(events_out, start=1):
+                ev_scenes = ev.get("scene", [])
+                if not ev_scenes:
+                    continue
+                lines.extend([
+                    "######################################################################",
+                    f" EVENT {ev_num}: {ev['name'].upper()} ({len(ev_scenes)} Scene .jpg for Gemini)",
+                    f" Region: {ev['region']} | Category: {ev['category']} | Batch: {ev['folder_slug']}/raw/",
+                    f" Buyers: {ev['buyer']}",
+                    "######################################################################",
+                    "",
+                ])
+                for i, p in enumerate(ev_scenes, start=1):
+                    _append_scene_item(i, p, prefix="S")
+        else:
+            for i, p in enumerate(prompts, start=1):
+                _append_scene_item(i, p)
+
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+    @staticmethod
+    def _write_isolated_flow_txt(
+        txt_path: Path,
+        prompts: List[Dict[str, Any]],
+        window_label: str,
+        horizon_min: int,
+        horizon_max: int,
+        history_count: int,
+        retention_days: int,
+        provider: str,
+        niche_focus: Optional[str],
+        events_out: Optional[List[Dict[str, Any]]] = None,
+        regions: Optional[List[str]] = None,
+        live_trends: Optional[List[str]] = None,
+        event_history_count: Optional[int] = None,
+        event_cooldown_days: Optional[int] = None,
+    ):
+        total = sum(len(e.get("isolated", [])) for e in events_out) if events_out else len(prompts)
+        lines = [
+            "======================================================================",
+            " FILE 2/3: EDGE-SAFE ISOLATED TRANSPARENT PNGs (.png) — FOR GOOGLE FLOW (Aspect Ratio 1:1)",
+            f" Generated     : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f" Buyer Window  : {window_label} (H-{horizon_min} to H-{horizon_max})",
+            f" Total Prompts : {total} Isolated Prompts (.png)",
+            f" Anti-Repeat   : {history_count} subjects ({retention_days}-day rolling memory)",
+            f" Engine        : {provider}",
+            f" Niche Focus   : {niche_focus or 'Auto Daily Commercial Rotation'}",
+        ]
+        if regions:
+            lines.append(
+                f" Global Trends : {', '.join(regions)} -> {', '.join((live_trends or [])[:5]) or 'Catalog Rotation'}"
+            )
+        if event_history_count is not None and event_cooldown_days is not None:
+            lines.append(f" Event Memory  : {event_history_count} events ({event_cooldown_days}-day cooldown)")
+        lines.extend([
+            "======================================================================",
+            "",
+            "GOOGLE FLOW (IMAGE / IMAGEN) WORKFLOW (ISOLATED .PNG):",
+            " 1. Open Google Flow -> Image mode -> set Aspect Ratio to 1:1 (Square).",
+            " 2. Copy PROMPT (COPY BELOW) (#FFFFFF pure white opaque studio recipe).",
+            " 3. Save downloaded images into: ~/Desktop/microstock_generator/<folder_slug>/raw/",
+            " 4. Step 2 automatically flattens white matte (>250 -> #FFFFFF), removes background",
+            "    via BiRefNet + PyMatting anti-halo, embeds sRGB ICC, and renames to Suggested File (.png).",
+            "",
+        ])
+
+        def _append_iso_item(idx: int, p: Dict[str, Any], prefix: str = ""):
+            tag = f"[{prefix}{idx:02d}]" if prefix else f"[{idx:02d}]"
+            lines.extend([
+                f"{tag} {p.get('subject', p.get('theme', 'Isolated'))}",
+                f"Theme / Event : {p.get('theme', '')}",
+                f"Target Buyer  : {p.get('buyer', '')}",
+                f"Batch Folder  : {p.get('folder_slug', 'stock_batch')}/raw/",
+                f"Suggested File: {p.get('suggested_filename', '')}  (<= 30 chars, .png)",
+                f"Aspect Ratio  : {p.get('aspect_ratio', '1:1')}",
+                "PROMPT (COPY BELOW):",
+                str(p.get("prompt", "")).strip(),
+                f"NEGATIVE PROMPT / AVOID: {p.get('negative_prompt', NEGATIVE_PROMPT_ISOLATED)}",
+                "----------------------------------------------------------------------",
+                "",
+            ])
+
+        if events_out:
+            for ev_num, ev in enumerate(events_out, start=1):
+                ev_isos = ev.get("isolated", [])
+                if not ev_isos:
+                    continue
+                lines.extend([
+                    "######################################################################",
+                    f" EVENT {ev_num}: {ev['name'].upper()} ({len(ev_isos)} Isolated .png for Google Flow)",
+                    f" Region: {ev['region']} | Category: {ev['category']} | Batch: {ev['folder_slug']}/raw/",
+                    f" Buyers: {ev['buyer']}",
+                    "######################################################################",
+                    "",
+                ])
+                for i, p in enumerate(ev_isos, start=1):
+                    _append_iso_item(i, p, prefix="I")
+        else:
+            for i, p in enumerate(prompts, start=1):
+                _append_iso_item(i, p)
+
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+    @staticmethod
+    def _write_video_flow_mov_txt(
+        txt_path: Path,
+        prompts: List[Dict[str, Any]],
+        window_label: str,
+        horizon_min: int,
+        horizon_max: int,
+        history_count: int,
+        retention_days: int,
+        provider: str,
+        niche_focus: Optional[str],
+        video_category: str = "all",
+        events_out: Optional[List[Dict[str, Any]]] = None,
+        regions: Optional[List[str]] = None,
+        live_trends: Optional[List[str]] = None,
+        event_history_count: Optional[int] = None,
+        event_cooldown_days: Optional[int] = None,
+    ):
+        total = sum(len(e.get("video", [])) for e in events_out) if events_out else len(prompts)
+        lines = [
+            "======================================================================",
+            " FILE 3/3: COMMERCIAL STOCK VIDEOS (.mov) — FOR GOOGLE FLOW (VEO) (16:9 / 9:16 -> ProRes 422 HQ .mov)",
+            f" Generated     : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f" Buyer Window  : {window_label} (H-{horizon_min} to H-{horizon_max})",
+            f" Category      : {video_category}",
+            f" Total Prompts : {total} Video Prompts (.mov)",
+            f" Anti-Repeat   : {history_count} subjects ({retention_days}-day rolling memory)",
+            f" Engine        : {provider}",
+            f" Niche Focus   : {niche_focus or 'Auto Daily Commercial Rotation'}",
+        ]
+        if regions:
+            lines.append(
+                f" Global Trends : {', '.join(regions)} -> {', '.join((live_trends or [])[:5]) or 'Catalog Rotation'}"
+            )
+        if event_history_count is not None and event_cooldown_days is not None:
+            lines.append(f" Event Memory  : {event_history_count} events ({event_cooldown_days}-day cooldown)")
+        lines.extend([
+            "======================================================================",
+            "",
+            "GOOGLE FLOW (VEO) WORKFLOW (VIDEO .MOV):",
+            " 1. Open Google Flow -> Video mode -> set Aspect Ratio (16:9 or 9:16) & Duration 8s (min 5s).",
+            " 2. IMPORTANT: Upscale 720p results inside Flow to 1080p or 4K before downloading!",
+            " 3. Save downloaded video clips into: ~/Desktop/microstock_generator/<folder_slug>/raw/",
+            " 4. Run Step 2 (Step2_Process_And_Metadata.command) to:",
+            "    - Strip Veo native audio (-an) and transcode to Apple ProRes 422 HQ (.mov)",
+            "    - Audit the t=5.0s Adobe Stock thumbnail frame via Vision QC",
+            "    - Auto-rename output to Suggested File (.mov) + generate adobe_stock_metadata.csv",
+            "",
+        ])
+
+        def _append_video_item(idx: int, p: Dict[str, Any], prefix: str = ""):
+            tag = f"[{prefix}{idx:02d}]" if prefix else f"[{idx:02d}]"
+            vcat = str(p.get("video_category", "motion_bg")).upper()
+            lines.extend([
+                f"{tag} {p.get('subject', p.get('theme', 'Video'))}  [{vcat}]",
+                f"Theme / Event   : {p.get('theme', '')}",
+                f"Target Buyer    : {p.get('buyer', '')}",
+                f"Flow Settings   : Aspect={p.get('aspect_ratio', '16:9')} | Duration={p.get('recommended_duration', '8s')} | Camera={p.get('camera_motion', 'Steady')}",
+                f"Blend / Utility : {p.get('blend_mode', 'Normal')}",
+                f"Batch Folder    : {p.get('folder_slug', 'flow_videos')}/raw/",
+                f"Suggested File: {p.get('suggested_filename', '')}  (<= 30 chars, .mov)",
+                "PROMPT (COPY TO GOOGLE FLOW):",
+                str(p.get("prompt", "")).strip(),
+                f"AVOID / EXCLUDE : {p.get('negative_prompt', VIDEO_NEGATIVE_HINTS.get('motion_bg', ''))}",
+                "----------------------------------------------------------------------",
+                "",
+            ])
+
+        if events_out:
+            for ev_num, ev in enumerate(events_out, start=1):
+                ev_videos = ev.get("video", [])
+                if not ev_videos:
+                    continue
+                lines.extend([
+                    "######################################################################",
+                    f" EVENT {ev_num}: {ev['name'].upper()} ({len(ev_videos)} Video .mov for Google Flow)",
+                    f" Region: {ev['region']} | Category: {ev['category']} | Batch: {ev['folder_slug']}/raw/",
+                    f" Buyers: {ev['buyer']}",
+                    "######################################################################",
+                    "",
+                ])
+                for i, p in enumerate(ev_videos, start=1):
+                    _append_video_item(i, p, prefix="V")
+        else:
+            for i, p in enumerate(prompts, start=1):
+                _append_video_item(i, p)
+
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
 
     @staticmethod
     def _write_copy_paste_txt(
@@ -702,7 +1045,7 @@ class HighDemandResearcher:
 
                     folder_slug = str(item.get("folder_slug", "flow_videos")).strip().lower().replace(" ", "_")[:24]
                     raw_fn_slug = str(item.get("filename_slug", "")).strip() or f"{folder_slug}_{idx:02d}"
-                    suggested_filename = sanitize_filename(raw_fn_slug, ext=".mp4", max_len=30)
+                    suggested_filename = sanitize_filename(raw_fn_slug, ext=".mov", max_len=30)
                     cleaned_prompt, _ = lint_video_prompt(raw_prompt, video_category=vcat)
 
                     video_prompts.append({
@@ -781,7 +1124,7 @@ class HighDemandResearcher:
                     "buyer": cand["buyer"],
                     "folder_slug": cand["folder_slug"],
                     "suggested_filename": sanitize_filename(
-                        f"{cand['folder_slug']}_{idx_num:02d}", ext=".mp4", max_len=30
+                        f"{cand['folder_slug']}_{idx_num:02d}", ext=".mov", max_len=30
                     ),
                     "prompt": cleaned_prompt,
                     "negative_prompt": VIDEO_NEGATIVE_HINTS.get(vcat, VIDEO_NEGATIVE_HINTS["motion_bg"]),
@@ -800,11 +1143,18 @@ class HighDemandResearcher:
             history.add(hist_entry)
         history.save()
 
+        validation_report = self._log_and_save_prompt_validation(
+            output_dir=output_dir,
+            prompts=video_prompts,
+            mode="research-video",
+            log_callback=log_callback,
+        )
+
         ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        txt_path = output_dir / f"prompts_video_{ts}.txt"
+        txt_path = output_dir / f"prompts_video_mov_{ts}.txt"
         json_path = output_dir / f"prompts_video_{ts}.json"
 
-        self._write_video_copy_paste_txt(
+        self._write_video_flow_mov_txt(
             txt_path=txt_path,
             prompts=video_prompts,
             window_label=window_label,
@@ -827,6 +1177,7 @@ class HighDemandResearcher:
                     "provider": provider_used,
                     "niche_focus": niche_focus,
                     "history_count": len(history.entries),
+                    "validation_report": validation_report,
                     "prompts": video_prompts,
                 },
                 f,
@@ -834,18 +1185,20 @@ class HighDemandResearcher:
                 ensure_ascii=False,
             )
 
-        log_callback(f"\n🎬 Flow Video Prompt Pack saved to : {txt_path}")
-        log_callback(f"📦 Structured JSON backup saved to : {json_path}")
-        log_callback(f"🛡️  Video Anti-Repeat History      : {history.path} ({len(history.entries)} tracked)")
+        log_callback(f"\n🎬 Flow Video (.mov) Prompt Pack saved to : {txt_path}")
+        log_callback(f"📦 Structured JSON backup saved to        : {json_path}")
+        log_callback(f"🛡️  Video Anti-Repeat History             : {history.path} ({len(history.entries)} tracked)")
 
         return {
             "count": len(video_prompts),
             "provider": provider_used,
             "target_window": window_label,
             "txt_path": txt_path,
+            "video_txt_path": txt_path,
             "json_path": json_path,
             "history_path": history.path,
             "history_count": len(history.entries),
+            "validation_report": validation_report,
             "prompts": video_prompts,
         }
 
@@ -1085,6 +1438,12 @@ class HighDemandResearcher:
                                 "prompt": _clean_prompt_forbidden(raw_prompt, asset_type="scene"),
                                 "negative_prompt": NEGATIVE_PROMPT_SCENE,
                             }
+                            llm_issues = validate_single_prompt(entry)
+                            if llm_issues:
+                                log_callback(
+                                    f"   ⚠️ Skipped non-compliant LLM scene '{subject}' ({', '.join(llm_issues)})"
+                                )
+                                continue
                             ev_scene.append(entry)
                             session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "scene"))
 
@@ -1111,6 +1470,12 @@ class HighDemandResearcher:
                                 "prompt": _clean_prompt_forbidden(raw_prompt, asset_type="isolated"),
                                 "negative_prompt": NEGATIVE_PROMPT_ISOLATED,
                             }
+                            llm_issues = validate_single_prompt(entry)
+                            if llm_issues:
+                                log_callback(
+                                    f"   ⚠️ Skipped non-compliant LLM isolated '{subject}' ({', '.join(llm_issues)})"
+                                )
+                                continue
                             ev_isolated.append(entry)
                             session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "isolated"))
 
@@ -1146,10 +1511,16 @@ class HighDemandResearcher:
                                 "theme": ev_name,
                                 "buyer": ev_buyer,
                                 "folder_slug": ev_slug,
-                                "suggested_filename": sanitize_filename(raw_slug, ext=".mp4", max_len=30),
+                                "suggested_filename": sanitize_filename(raw_slug, ext=".mov", max_len=30),
                                 "prompt": cleaned_v,
                                 "negative_prompt": VIDEO_NEGATIVE_HINTS.get(vcat, VIDEO_NEGATIVE_HINTS["motion_bg"]),
                             }
+                            llm_issues = validate_single_prompt(entry)
+                            if llm_issues:
+                                log_callback(
+                                    f"   ⚠️ Skipped non-compliant LLM video '{subject}' ({', '.join(llm_issues)})"
+                                )
+                                continue
                             ev_video.append(entry)
                             session_entries.append(history.make_entry(subject, ev_name, raw_prompt, f"video:{vcat}"))
 
@@ -1255,7 +1626,7 @@ class HighDemandResearcher:
                         "theme": ev_name,
                         "buyer": ev_buyer,
                         "folder_slug": ev_slug,
-                        "suggested_filename": sanitize_filename(f"{ev_slug}_vid_{slot_n:02d}", ext=".mp4", max_len=30),
+                        "suggested_filename": sanitize_filename(f"{ev_slug}_vid_{slot_n:02d}", ext=".mov", max_len=30),
                         "prompt": cleaned_v,
                         "negative_prompt": VIDEO_NEGATIVE_HINTS.get(vcat, VIDEO_NEGATIVE_HINTS["motion_bg"]),
                     })
@@ -1285,25 +1656,72 @@ class HighDemandResearcher:
         history.save()
         event_history.save()
 
+        validation_report = self._log_and_save_prompt_validation(
+            output_dir=output_dir,
+            prompts=all_prompts,
+            mode="research-all",
+            log_callback=log_callback,
+        )
+
         provider_label = ", ".join(providers_used) if providers_used else "global_event_catalog"
         ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        txt_path = output_dir / f"prompts_{ts}.txt"
+        scene_txt_path = output_dir / f"prompts_scene_jpg_{ts}.txt"
+        isolated_txt_path = output_dir / f"prompts_isolated_png_{ts}.txt"
+        video_txt_path = output_dir / f"prompts_video_mov_{ts}.txt"
         json_path = output_dir / f"prompts_{ts}.json"
 
-        self._write_unified_event_txt(
-            txt_path=txt_path,
-            events_out=events_out,
+        scene_list = [p for p in all_prompts if p.get("asset_type") == "scene"]
+        isolated_list = [p for p in all_prompts if p.get("asset_type") == "isolated"]
+        video_list = [p for p in all_prompts if p.get("asset_type") == "video"]
+
+        self._write_scene_gemini_txt(
+            txt_path=scene_txt_path,
+            prompts=scene_list,
             window_label=window_label,
             horizon_min=horizon_days_min,
             horizon_max=horizon_days_max,
-            regions=regions,
-            live_trends=live_trends,
             history_count=len(history.entries),
-            event_history_count=len(event_history.entries),
-            event_cooldown_days=event_cooldown_days,
+            retention_days=history_retention_days,
             provider=provider_label,
             niche_focus=niche_focus,
-            per_type_count=per_type_count,
+            events_out=events_out,
+            regions=regions,
+            live_trends=live_trends,
+            event_history_count=len(event_history.entries),
+            event_cooldown_days=event_cooldown_days,
+        )
+        self._write_isolated_flow_txt(
+            txt_path=isolated_txt_path,
+            prompts=isolated_list,
+            window_label=window_label,
+            horizon_min=horizon_days_min,
+            horizon_max=horizon_days_max,
+            history_count=len(history.entries),
+            retention_days=history_retention_days,
+            provider=provider_label,
+            niche_focus=niche_focus,
+            events_out=events_out,
+            regions=regions,
+            live_trends=live_trends,
+            event_history_count=len(event_history.entries),
+            event_cooldown_days=event_cooldown_days,
+        )
+        self._write_video_flow_mov_txt(
+            txt_path=video_txt_path,
+            prompts=video_list,
+            window_label=window_label,
+            horizon_min=horizon_days_min,
+            horizon_max=horizon_days_max,
+            history_count=len(history.entries),
+            retention_days=history_retention_days,
+            provider=provider_label,
+            niche_focus=niche_focus,
+            video_category=cat_filter,
+            events_out=events_out,
+            regions=regions,
+            live_trends=live_trends,
+            event_history_count=len(event_history.entries),
+            event_cooldown_days=event_cooldown_days,
         )
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(
@@ -1318,6 +1736,12 @@ class HighDemandResearcher:
                     "niche_focus": niche_focus,
                     "events_count": len(events_out),
                     "per_type_count": per_type_count,
+                    "validation_report": validation_report,
+                    "txt_files": {
+                        "scene_jpg": str(scene_txt_path),
+                        "isolated_png": str(isolated_txt_path),
+                        "video_mov": str(video_txt_path),
+                    },
                     "events": events_out,
                     "prompts": all_prompts,
                 },
@@ -1326,9 +1750,11 @@ class HighDemandResearcher:
                 ensure_ascii=False,
             )
 
-        log_callback(f"\n📝 Unified Single-File Prompt Pack : {txt_path}")
-        log_callback(f"📦 Structured JSON Backup          : {json_path}")
-        log_callback(f"🛡️  Event Rotation Memory           : {event_history.path} ({len(event_history.entries)} tracked)")
+        log_callback(f"\n📝 [1/3] Scene JPG Prompts (Gemini)       : {scene_txt_path}")
+        log_callback(f"📝 [2/3] Isolated PNG Prompts (Google Flow): {isolated_txt_path}")
+        log_callback(f"🎬 [3/3] Video MOV Prompts (Google Flow)   : {video_txt_path}")
+        log_callback(f"📦 Structured JSON Backup                  : {json_path}")
+        log_callback(f"🛡️  Event Rotation Memory                   : {event_history.path} ({len(event_history.entries)} tracked)")
 
         return {
             "count": len(all_prompts),
@@ -1337,10 +1763,15 @@ class HighDemandResearcher:
             "provider": provider_label,
             "target_window": window_label,
             "trend_regions": regions,
-            "txt_path": txt_path,
+            "txt_path": scene_txt_path,
+            "scene_txt_path": scene_txt_path,
+            "isolated_txt_path": isolated_txt_path,
+            "video_txt_path": video_txt_path,
+            "txt_paths": [scene_txt_path, isolated_txt_path, video_txt_path],
             "json_path": json_path,
             "history_path": history.path,
             "event_history_path": event_history.path,
+            "validation_report": validation_report,
             "prompts": all_prompts,
         }
 

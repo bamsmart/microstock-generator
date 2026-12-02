@@ -78,15 +78,23 @@ class PortfolioIndex:
     def find_similar_phash(
         self,
         phash: str,
-        threshold: int = 6,
+        threshold: int = 9,
         exclude_filename: Optional[str] = None,
+        exclude_batch: Optional[str] = None,
     ) -> Optional[Tuple[Dict[str, Any], int]]:
         if not phash:
             return None
         best_match: Optional[Tuple[Dict[str, Any], int]] = None
         for entry in self.entries:
             fn = entry.get("filename")
-            if exclude_filename and fn == exclude_filename:
+            eb = entry.get("batch")
+            if exclude_batch is not None and exclude_filename is not None:
+                if eb == exclude_batch and fn == exclude_filename:
+                    continue
+            elif exclude_batch is not None:
+                if eb == exclude_batch:
+                    continue
+            elif exclude_filename and fn == exclude_filename:
                 continue
             eh = entry.get("phash", "")
             if not eh:

@@ -45,6 +45,7 @@ GENERATED_PROMPT_PATTERNS: Tuple[str, ...] = (
     "prompt_history.json",
     "video_prompt_history.json",
     "event_history.json",
+    "prompt_validation_log.jsonl",
 )
 
 _PROTECTED_ROOT_NAMES = frozenset({
@@ -139,22 +140,26 @@ def discover_reset_targets(
         # 1. Top-level generated dirs/files (if base_dir itself is a direct batch)
         _collect_batch_targets(base_dir, include_raw=include_raw, seen=seen, targets=targets)
 
-        # 2. Portfolio index at base_dir
-        idx_file = base_dir / ".portfolio_index.json"
-        try:
-            if idx_file.is_file():
-                res = idx_file.resolve()
-                if res not in seen:
-                    seen.add(res)
-                    targets.append({
-                        "path": idx_file,
-                        "kind": "file",
-                        "category": "portfolio_index",
-                        "file_count": 1,
-                        "size_bytes": idx_file.stat().st_size,
-                    })
-        except (PermissionError, OSError):
-            pass
+        # 2. Portfolio index & staggered upload state at base_dir
+        for state_name, cat_label in (
+            (".portfolio_index.json", "portfolio_index"),
+            (".upload_schedule_state.json", "upload_schedule_state"),
+        ):
+            idx_file = base_dir / state_name
+            try:
+                if idx_file.is_file():
+                    res = idx_file.resolve()
+                    if res not in seen:
+                        seen.add(res)
+                        targets.append({
+                            "path": idx_file,
+                            "kind": "file",
+                            "category": cat_label,
+                            "file_count": 1,
+                            "size_bytes": idx_file.stat().st_size,
+                        })
+            except (PermissionError, OSError):
+                pass
 
         # 3. Every batch subfolder inside base_dir
         try:

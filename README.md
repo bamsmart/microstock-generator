@@ -2,82 +2,245 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-green.svg)](#quick-start-1-click-launchers)
-[![Stock Compliance](https://img.shields.io/badge/compliance-Adobe%20Stock%20%7C%20Shutterstock%20%7C%20Freepik%20%7C%20Getty-orange.svg)](#microstock-compliance-cheat-sheet)
+[![Stock Compliance](https://img.shields.io/badge/compliance-Adobe%20Stock%20%7C%20Shutterstock%20%7C%20Freepik%20%7C%20Getty-orange.svg)](#microstock-compliance--skills)
 [![Cost](https://img.shields.io/badge/cost-100%25%20Free--Tier%20%2F%20%240-brightgreen.svg)](#free-tier-ai-setup-optional-0)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
 
-A **$0 / Free-Tier Hybrid Microstock Automation Pipeline** that covers **high-demand seasonal research**, **commercial-grade prompt generation**, **Free-Tier Vision QC & ultra-specific Adobe Stock SEO metadata**, **4x AI super-resolution**, **anti-halo transparent cutouts**, **CSV/IPTC export**, **plain-text `.txt` run logs**, and **optional SFTP upload** for **Adobe Stock, Shutterstock, Freepik, Getty Images / iStock**, and more.
+A **$0 / Free-Tier Hybrid Microstock Automation Pipeline (v3.2)** covering **high-demand seasonal research**, **tool-separated prompt generation**, **Quantitative QC + ORB visual clustering**, **Free-Tier Vision QC & 3-tier Adobe Stock SEO metadata**, **pre-upscale sharpening + 4x AI super-resolution**, **white-matte anti-halo transparent cutouts**, **FFmpeg ProRes `.mov` / H.264 video preparation**, **XMP/IPTC & CSV export**, and **staggered SFTP upload**.
 
-> 💡 **1-Click Hybrid Workflow (3 Launchers):** Double-click `Step1_Research_Prompts.command` to get copy-paste commercial prompts → generate & drop images into `<batch>/raw/` → double-click `Step2_Process_And_Metadata.command` for production-ready assets + `adobe_stock_metadata.csv` + auto-opened `qa_contact_sheet.jpg` → upload via Drag & Drop + `Upload CSV` (or `Step3_Upload_SFTP.command` when SFTP is unlocked). Offline analytics anytime: `./run.sh --report`.
+> 💡 **1-Click Hybrid Workflow (3 Launchers):** Double-click `Step1_Research_Prompts.command` to export **3 separate `.txt` files** (Gemini Scene `.jpg`, Google Flow Isolated `.png`, Google Flow Video `.mov`) → drop raw assets into `<batch>/raw/` → double-click `Step2_Process_And_Metadata.command` → upload `result/` + `adobe_stock_metadata.csv` manually or via `Step3_Upload_SFTP.command` (`--staggered`, max `5/day`). Run `./run.sh --report` anytime for offline portfolio analytics.
 
 ---
 
 ## 📑 Table of Contents
-1. [Core Capabilities](#core-capabilities)
-2. [End-to-End Hybrid Workflow](#end-to-end-hybrid-workflow)
-3. [Step 1 High-Demand Global Event Engine](#step-1-high-demand-global-event-engine)
-4. [Quick Start (1-Click Launchers)](#quick-start-1-click-launchers)
-5. [Free-Tier AI Setup (Optional, $0)](#free-tier-ai-setup-optional-0)
-6. [Folder Structure Workflows](#folder-structure-workflows)
-7. [CLI Reference & Scheduled Automation](#cli-reference--scheduled-automation)
-8. [Configuration (`config.yaml`)](#configuration-configyaml)
-9. [Microstock Compliance Cheat-Sheet](#microstock-compliance-cheat-sheet)
-10. [Security & Secret Protection](#security--secret-protection)
-11. [Troubleshooting & FAQ](#troubleshooting--faq)
-12. [License](#license)
+1. [End-to-End Pipeline Architecture](#end-to-end-pipeline-architecture)
+2. [Core v3.2 Capabilities](#core-v32-capabilities)
+3. [Quick Start (1-Click Launchers)](#quick-start-1-click-launchers)
+4. [Free-Tier AI Setup (Optional, $0)](#free-tier-ai-setup-optional-0)
+5. [Folder Structure](#folder-structure)
+6. [CLI Reference & Scheduled Automation](#cli-reference--scheduled-automation)
+7. [Configuration (`config.yaml`)](#configuration-configyaml)
+8. [Global Event Catalog (43 Commercial Events)](#global-event-catalog-43-commercial-events)
+9. [Microstock Compliance & Skills](#microstock-compliance--skills)
+10. [Security, Troubleshooting & License](#security-troubleshooting--license)
 
 ---
 
-## Core Capabilities
-
-- 📈 **Step 1 — Daily Global Event Rotation & Unified 3-3-3 Prompt Pack (`--research-all`):** Rotates **43 Global Commercial, Cultural & Seasonal Events** ranked by **Commercial Tier & Demand Score (90-99)** across 12 months (`event_history.json` 45-day cooldown so consecutive days never repeat the same event), targets the **45-to-150-Day Forward Buyer Window** (H-45..H-150), pulls live **multi-region Google Trends RSS** (`US`, `GB`, `DE`, `JP`, `AU`, `SG`, `CA`, `FR`, `ID`, `IN`), enforces a **120-day rolling `prompt_history.json`** + edge-safe isolated studio prompt rules (`#FFFFFF` zero-gradient backdrop, `100mm macro f/11`, opaque subjects, zero shadows), and exports **one single unified `.txt` & `.json` file** (`3 Scene + 3 Isolated + 3 Google Flow Video` per event) into `~/Desktop/microstock_generator/prompts/`.
-- 🧠 **Free-Tier Cloud AI Router ($0, Zero Credit Card):** Automatically routes text & vision tasks across free-tier providers with built-in RPM throttling, `certifi` SSL support (fixes macOS Python SSL errors), and automatic fallback (**Groq `openai/gpt-oss-120b` → `openai/gpt-oss-20b` → Gemini `gemini-3.8-flash` → Mistral → OpenRouter `:free`**), plus deterministic offline fallbacks when no API key is configured.
-- ♻️ **Per-File Incremental Processing:** Tracks raw SHA-256 hashes in `result/manifest.json` so adding new images to an existing `raw/` folder only processes the **new** files, skips already-processed assets (saving Vision quota & GPU time), and appends cleanly to `adobe_stock_metadata.csv`.
-- 🔍 **Single-Call Vision QC + Page-1 Adobe Stock SEO:** Audits raw AI images at 100% detail **before** upscaling (rejecting halos, messy shadows, pixel gaps, soft focus, plastic artifacts, bad hands, garbled text into `rejected_ai_qa/`) while simultaneously generating ultra-specific Titles (≤ 70 chars, no commas), 3-tier ranked Keywords (35–45, blocking generic filler spam), Category IDs (1–21), and SEO Filenames (≤ 30 chars).
-- 🎯 **Auto Prompt-Pack Naming (Type-Preserving):** Matches raw downloads (even random LLM filenames like `Gemini_Generated_Image_*.png` or `download (1).jpg`) against saved Step 1 `prompts_*.json` packs and automatically renames `result/` outputs using the prompt's `Suggested File` stem (with `_1`, `_2` disambiguation) while strictly keeping the processed file type (`.png` RGBA for isolated, `.jpg` sRGB for scene).
-- ✂️ **True Anti-Halo Cutouts + Pixel-Gap Sealing:** Combines BiRefNet-Lite segmentation, edge-aware Guided Filtering, Color-Projection Matting, **PyMatting Multi-Level Foreground Recovery (`estimate_foreground_ml`, MIT)**, interior pinhole sealing (`fill_interior_pinholes` to eliminate *celah pixel*), mathematical white-matte un-premultiplication, and embedded **sRGB IEC61966-2.1** ICC profiles on both transparent PNGs and JPEGs.
-- ⚡ **Smart Adaptive Super-Resolution (16–20 MP Sweet Spot):** Integrates with local Upscayl 4x models (`ultramix-balanced-4x` / `high-fidelity-4x`) with an **inactivity/stall watchdog (`600s` default, auto-resets while Upscayl progresses)**, skips unnecessary upscaling when raw inputs are already `>= 12 MP`, and applies **Lanczos supersampling (`<= 20 MP`)** for razor-sharp 100% zoom and ~75% lower RAM usage.
-- 🔬 **Scientific IQA + Dark-Canvas QA Sheet:** Evaluates every asset using `scikit-image` resolution-invariant blur (`blur_effect`), wavelet noise (`estimate_sigma`), and an isolated cutout **Halo Rim Detector**, plus exports `<batch>/qa_contact_sheet.jpg` over a charcoal `#181818` checkerboard for 10-second visual inspection (outside `result/`).
-- 🛡️ **Portfolio Guard, Lossless Pure-Python XMP/EXIF & `--report`:** Prevents cross-batch *"Similar Content"* bans via `.portfolio_index.json` (pHash + Keyword Overlap Audit `<= 65%` + optional **OpenCLIP ViT-B-32** semantic audit), embeds Adobe Stock **XMP/EXIF** natively in pure Python even when ExifTool is absent (`adobe_stock_metadata.csv` + inline XMP), and provides `--report` offline portfolio analytics.
-- 📤 **Step 3 — Optional SFTP Upload & Daily Scheduler:** Supports `sftp.contributor.adobestock.com` (Paramiko or system `curl` SFTP fallback) with anti-duplicate upload tracking and optional macOS `launchd` nightly scheduling.
-
----
-
-## End-to-End Hybrid Workflow
+## End-to-End Pipeline Architecture
 
 ```mermaid
 flowchart TD
-    S1["Step 1: Step1_Research_Prompts.command<br>H-90..H-120 (3-4 Mo Ahead) + 120d Anti-Repeat"] --> P1["~/Desktop/microstock_generator/prompts/<br>prompts_*.txt (Copy-Paste + Negative + Filename)"]
-    P1 --> S2["Manual Generate & Save<br>Generate images in AI tool & save into <batch>/raw/"]
-    S2 --> B["[1/5] Corrupt Preflight + pHash & Portfolio Dedup<br>Filters similar frames -> rejected_similar/"]
-    B --> V["[2/5] Free-Tier Vision QC + SEO Metadata<br>Gemini Flash / OpenRouter :free<br>Defective AI -> rejected_ai_qa/"]
-    V --> U["[3/5] Smart Adaptive Upscayl 4x<br>Skips >= 12 MP | Supersampling <= 20 MP"]
-    U --> PP["[4/5] High-Precision Post-Processing<br>PyMatting Anti-Halo PNG / sRGB 95% JPEG"]
-    PP --> QA["[5/5] Scientific IQA + XMP/EXIF + CSV<br>4-100 MP, <= 45 MB, <= 30 char filename"]
-    QA -->|"PASSED ✅"| RES["Step 2 Output (result/ + qa_contact_sheet.jpg)<br>Production assets + CSV + Dark-Canvas QA Sheet"]
-    QA -->|"FAILED ❌"| REJ["rejected_qa/"]
-    RES --> UP["Upload to Adobe Stock<br>Manual Drag & Drop + CSV (or Step3_Upload_SFTP.command)"]
-    UP --> LOG["logs/run_*.txt<br>Plain-text summary report"]
+    S1["Step 1: Step1_Research_Prompts.command<br>43 Global Events H-45..H-150 + Trends RSS + Validator"] --> P1["prompts/: 3 Separate .txt Files + .json<br>prompts_scene_jpg_*.txt (Gemini 3:2)<br>prompts_isolated_png_*.txt (Google Flow 1:1)<br>prompts_video_mov_*.txt (Google Flow .mov)"]
+    P1 --> S2["Manual Generate & Drop<br>Save raw .jpg / .png / .mp4 / .mov into <batch>/raw/"]
+
+    S2 --> IMG["Images Pipeline (Step 2)"]
+    S2 --> VID["Videos Pipeline (Step 2 - 35% Royalty)"]
+
+    IMG --> B["[1/5] Corrupt Preflight + pHash Dedup<br>Within-batch <=6 & Global Portfolio <=9 -> rejected_similar/"]
+    B --> QG["[1b/5] Quantitative QC Gate<br>Laplacian >=100, WhiteBG std<10 / noise<5, OuterHalo<0.15, ICC"]
+    QG --> ORB["[1c/5] ORB Visual Clustering<br>Max 3 variations/concept + Min 4 concepts/batch"]
+    ORB --> V["[2/5] Free-Tier Vision QC + 3-Tier SEO<br>Includes quant metrics + Prompt Auto-Rename -> rejected_ai_qa/"]
+    V --> U["[3/5] Pre-Upscale USM (<300) + Smart Upscayl 4x<br>Staging sharpening copy + Skips >= 12 MP"]
+    U --> PP["[4/5] White Matte Flatten (>250 -> #FFFFFF) + Matting<br>BiRefNet/PyMatting PNG or sRGB 95% JPEG | Lanczos <= 20 MP"]
+    PP --> QA["[5/5] Final IQA + XMP/IPTC + CSV + Dark QA Sheet<br>4-100 MP, <= 45 MB, <= 30 char filename -> rejected_qa/"]
+
+    VID --> VP["5-60s & 1080p/4K Preflight + 3-Frame t=5s Vision QC<br>FFmpeg -an + ProRes 422 HQ .mov (default) or H.264 .mp4"]
+
+    QA -->|"PASSED ✅"| RES["<batch>/result/ + Dark-BG QA Sheet<br>Assets + adobe_stock_metadata.csv + manifest.json"]
+    VP -->|"PASSED ✅"| RES
+    RES --> UP["Step 3: Adobe Stock Upload<br>Drag & Drop + CSV OR Step3_Upload_SFTP.command (--staggered <=5/day)"]
+    UP --> LOG["logs/run_*.txt<br>Auto-redacted execution report"]
 ```
 
 ---
 
-## Step 1 High-Demand Global Event Engine
+## Core v3.2 Capabilities
 
-The Step 1 Research Engine rotates **43 Global Commercial & Cultural Events** across 12 months, specifically engineered to target Adobe Stock's highest-revenue buyer queries.
+- **3-File Tool-Specific Step 1 Prompts (`--research-all`):** Rotates **43 Global Commercial Events** (`event_history.json` 45-day cooldown) across the **H-45..H-150 buyer window**, blends 10-country **Google Trends RSS**, validates every prompt against banned-word/surface/aspect rules (`prompt_validation_log.jsonl`), and writes **3 separate `.txt` files**:
+  - `prompts_scene_jpg_<ts>.txt` — **Gemini** Scene photography (`3:2`, `.jpg` output).
+  - `prompts_isolated_png_<ts>.txt` — **Google Flow** Isolated `#FFFFFF` cutouts (`1:1`, `.png` output, edge-safe opaque subjects).
+  - `prompts_video_mov_<ts>.txt` — **Google Flow (Veo)** AI motion clips (`16:9` / `9:16`, `.mov` output).
+- **Anti-Similar-Content Defense (Global pHash + ORB Clustering + OpenCLIP):** Checks within-batch pHash (`<= 6`), cross-batch `.portfolio_index.json` pHash (`<= 9`, rejecting Hamming distance `< 10`), ORB + Lowe ratio visual clustering (**Max 3 variations per concept**, **Min 4 distinct concepts per batch**), Keyword Jaccard overlap (`<= 65%`), and optional OpenCLIP `ViT-B-32` cosine similarity (`>= 0.92`).
+- **Pre-LLM Quantitative QC & Pre-Upscale Sharpening:** Measures 4 MP ROI Laplacian sharpness (`>= 100.0`), 2px-eroded `#FFFFFF` floor variance (`std < 10.0`, `noise var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before spending Vision quota, then injects those exact metrics into `VisionQAAuditor` and applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) to a staging copy when `Laplacian < 300.0` (never mutating `raw/`).
+- **Anti-Halo Matting & 16–20 MP Smart Supersampling:** Flattens near-white matte borders (`RGB > 250 -> #FFFFFF`) prior to BiRefNet-Lite + Guided Filter + Color-Projection + `fill_interior_pinholes` + PyMatting `estimate_foreground_ml` (MIT), skips Upscayl when raw inputs are already `>= 12 MP`, caps output at `<= 20 MP` via Lanczos, and exports sRGB `IEC61966-2.1` assets + pure-Python lossless Adobe XMP/EXIF.
+- **Per-File Incremental Manifest & Prompt Auto-Naming:** SHA-256 `raw_hash` tracking in `result/manifest.json` processes only newly added files; `prompts_*.json` auto-renames random generator filenames to SEO stems (`<= 30 chars`) while strictly preserving `.jpg`/`.png`/`.mov`/`.mp4`.
+- **FFmpeg ProRes `.mov` / H.264 Video Processing:** Strips native Veo audio (`-an`), normalizes non-standard framerates (e.g. `48 -> 30 fps`), exports **Apple ProRes 422 HQ `.mov`** (`yuv422p10le`, `bt709`, default) or `h264_adobe` CBR `.mp4`, audits a 3-frame `t=5.0s` thumbnail filmstrip via Vision QC, and renders `qa_video_contact_sheet.jpg`.
+- **Staggered SFTP Upload Scheduler (`--staggered`):** Distributes uploads round-robin across batches capped at `5 files / 24h` (default) using `.upload_schedule_state.json` to prevent Adobe Stock spam/velocity flags.
 
-### Key Capabilities & Strategy
+---
 
-1. **Forward Buyer Horizon (H-45 to H-150 Days)**: Microstock buyers license assets **1.5 to 4 months in advance**. Step 1 dynamically targets upcoming seasonal events to capture peak commercial demand.
-2. **Commercial Tier & Demand Score Prioritization**: Every catalog event is ranked with a `demand_score` (90–99 for Tier 1 high-revenue events like Black Friday, Ramadan, Lunar New Year, Earth Day, Christmas, Back-to-School, Corporate Finance).
-3. **Multi-Region Live Google Trends RSS**: Pulls live trend signals across 10 global buyer markets (`US`, `GB`, `DE`, `JP`, `AU`, `SG`, `CA`, `FR`, `ID`, `IN`).
-4. **3-in-1 Unified Prompt Engine (Scene + Isolated + Video)**:
-   - **3:2 Scene**: Natural daylight, 50mm optics, authentic materials, clean negative copy space.
-   - **1:1 Edge-Safe Isolated**: Seamless `#FFFFFF` pure white, 100mm macro f/11, solid opaque subjects (ceramics, leather, wood, cast iron, 3D clay icons), zero shadows, zero glass/fur/smoke risk.
-   - **16:9 / 9:16 Google Flow (Veo) Video**: Locked tripod, steady dolly/aerial, or `#000000` VFX overlays.
-5. **Anti-Repeat & Portfolio Diversity**: 45-day event rotation cooldown (`event_history.json`) + 120-day prompt history duplicate check (`prompt_history.json`).
+## Quick Start (1-Click Launchers)
 
-### Global Event Catalog (43 Commercial Events)
+### Step 0: Prerequisites
+1. **Python 3.10, 3.11, or 3.12** (`brew install python@3.11` on macOS).
+2. **Upscayl** (4x local upscaler): [upscayl.org](https://www.upscayl.org/) or `brew install --cask upscayl`.
+3. **FFmpeg** (required for Video processing): `brew install ffmpeg` (macOS) / `winget install Gyan.FFmpeg` (Windows) / `sudo apt install ffmpeg` (Linux).
+4. *(Optional)* **ExifTool**: `brew install exiftool`.
+
+### 1-Click Launchers (Repo Root & Auto-Synced Desktop Shortcuts)
+
+| Step | Launcher | Action |
+|---|---|---|
+| **Step 1** | `Step1_Research_Prompts.command` | Generates **3 separate `.txt` files** (`scene_jpg` for Gemini, `isolated_png` for Google Flow, `video_mov` for Google Flow) + `prompts_*.json` (default 5 events × 3 per type = 45 prompts). |
+| *(Manual)* | *Generate & Drop Raw* | Generate Scene in Gemini (`3:2`), Isolated & Video (`16:9` / `9:16`, 8s, upscale 720p→1080p/4K in Flow) and drop raw files into `<batch>/raw/`. |
+| **Step 2** | `Step2_Process_And_Metadata.command` | Runs unified Image + Video QC, dedup, ORB clustering, Upscayl/PyMatting/FFmpeg processing, CSV/XMP embedding, and opens Dark-BG QA contact sheets (`caffeinate -i`). |
+| **Step 3** | `Step3_Upload_SFTP.command` | *(Optional)* Pushes pending `result/` files to Adobe Stock SFTP when SFTP is unlocked (otherwise drag & drop + **Upload CSV** in browser). |
+| **Reset** | `Reset_Generated_Files.command` | Previews & clears generated artifacts (`upscaled/`, `result/`, `rejected_*`, QA sheets, caches, `prompts/`, run logs) with `y/N` confirmation (`raw/` kept unless `--include-raw`). |
+
+> 🪟 **Windows / Linux:** Run `run.bat` (Windows) or `./run.sh` (Linux/macOS). Launchers auto-create and self-heal `.venv`.
+
+---
+
+## Free-Tier AI Setup (Optional, $0)
+
+Without API keys, Step 1 uses the offline curated library + compliance validator and Step 2 uses `LocalMetadataEngine`. To enable live **Free-Tier LLM research** and **Vision QC + SEO**:
+
+```bash
+cp .env.example .env
+```
+
+Set any available free keys in `.env` (**Vision chain:** Gemini Flash/Flash-Lite → Groq Vision `qwen/qwen3.8-27b` → NVIDIA NIM → GitHub Models → OpenRouter `:free`; **Text chain:** Groq → Gemini → NVIDIA → GitHub → OpenRouter `:free`):
+- `GEMINI_API_KEY` — Primary Vision QC + SEO Metadata with automatic Flash-Lite fallback ([Google AI Studio](https://aistudio.google.com/apikey))
+- `GROQ_API_KEY` — Fast LLM for Step 1 Research + Vision Fallback #1 `qwen/qwen3.8-27b` ([Groq Console](https://console.groq.com/keys))
+- `NVIDIA_API_KEY` *(optional)* — Free-tier Vision (`Nemotron VL` / `Gemma 4`) & text fallback, zero credit card ([NVIDIA Build](https://build.nvidia.com))
+- `GITHUB_TOKEN` *(optional)* — GitHub Models (`models:read` PAT) fallback ([GitHub Tokens](https://github.com/settings/tokens))
+- `OPENROUTER_API_KEY` *(optional)* — `:free` Vision & text fallback ([OpenRouter](https://openrouter.ai/keys))
+- `ADOBE_SFTP_USER` & `ADOBE_SFTP_PASS` *(optional, Step 3)* — Adobe Stock SFTP credentials
+
+---
+
+## Folder Structure
+
+```text
+~/Desktop/microstock_generator/
+├── .portfolio_index.json                 # Cross-batch pHash + OpenCLIP + Keyword index
+├── .upload_schedule_state.json           # Staggered 24h SFTP upload quota state
+├── prompts/
+│   ├── prompts_scene_jpg_<ts>.txt        # Scene (.jpg) prompts for Gemini (3:2)
+│   ├── prompts_isolated_png_<ts>.txt     # Isolated (.png) prompts for Google Flow (1:1)
+│   ├── prompts_video_mov_<ts>.txt        # Video (.mov) prompts for Google Flow (Veo)
+│   ├── prompts_<ts>.json                 # Unified structured manifest for Step 2 auto-naming
+│   ├── prompt_validation_log.jsonl       # Automated prompt QC audit trail
+│   ├── event_history.json                # 45-day Global Event cooldown memory
+│   └── prompt_history.json               # 120-day subject anti-repeat memory
+└── <batch_name>/                         # e.g., lunar_new_year/
+    ├── raw/                              # Drop raw .jpg/.png/.mp4/.mov inputs here
+    ├── rejected_similar/                 # Filtered by within-batch / global pHash or ORB cap
+    ├── rejected_ai_qa/                   # Failed Quantitative QC Gate or Vision QC
+    ├── rejected_qa/                      # Failed technical IQA / corrupt preflight
+    ├── qa_contact_sheet.jpg              # Dark #181818 QA sheet (outside result/)
+    ├── qa_video_contact_sheet.jpg        # 3-frame t=5.0s video QA sheet (outside result/)
+    └── result/                           # Ready for Adobe Stock
+        ├── <stem>_scn_01.jpg             # sRGB JPEG + XMP/EXIF
+        ├── <stem>_iso_01.png             # White-matte-free RGBA PNG + sRGB ICC
+        ├── <stem>_vid_01.mov             # Silent (-an) ProRes 422 HQ .mov (or H.264 .mp4)
+        ├── adobe_stock_metadata.csv      # Upload CSV for Adobe Stock
+        └── manifest.json                 # Per-file SHA-256 & SFTP upload state
+```
+
+Run reports are stored in `logs/run_<mode>_YYYY-MM-DD_HHMMSS.txt` with secrets automatically masked as `[REDACTED]`.
+
+---
+
+## CLI Reference & Scheduled Automation
+
+```bash
+# Environment & diagnostics
+./run.sh --dry-run
+./run.sh --report                               # Offline portfolio analytics
+
+# Step 1: Research & Prompt Validation
+./run.sh --research-all                         # 5 Global Events -> 3 .txt files + .json (45 prompts)
+./run.sh --research-all --events 3 --per-type 3 # Custom event/prompt counts
+./run.sh --research-all --niche "Ramadan"       # Spotlight 1 event (3+3+3 = 9 prompts)
+./run.sh --validate-prompts                     # Audit latest prompts_*.json compliance
+./run.sh --research --count 12 --niche "Coffee" # Legacy image-only prompt pack
+./run.sh --research-video --video-category vfx_overlay --count 8
+
+# Step 2: Process Batches (Images + Videos)
+./run.sh                                        # Default unified run
+./run.sh --input /path/to/batches --output /path/to/out
+./run.sh --only-video                           # Process only .mp4/.mov clips
+./run.sh --skip-video                           # Process only images
+./run.sh --skip-quant-qc                        # Skip Quantitative QC pre-gate
+./run.sh --skip-clip                            # Skip OpenCLIP cosine audit
+./run.sh --skip-upscale                         # Bypass 4x Upscayl
+./run.sh --skip-ai-qa                           # Offline deterministic metadata & QC
+./run.sh --no-remove-bg                         # Keep original backgrounds
+./run.sh --type isolated                        # Force transparent PNG output
+
+# Step 3: SFTP Upload (Standard or Staggered)
+./run.sh --upload --dry-run                     # Preview pending files
+./run.sh --upload                               # Upload all pending files
+./run.sh --upload --staggered                   # Upload <= staggered_max_files_per_day (default 5)
+./run.sh --upload --staggered --max-per-day 8   # Custom daily cap
+
+# Cleanup
+./run.sh --reset --dry-run                      # Preview cleanable outputs (preserves raw/)
+./run.sh --reset --keep-prompts                 # Keep prompts/ & anti-repeat history
+./run.sh --reset --include-raw --yes            # Non-interactive full reset including raw/
+```
+
+### Optional macOS `launchd` Schedules (Zero Idle Daemon)
+Both installers use `RunAtLoad = false` with no `KeepAlive` (0% CPU/RAM when idle):
+
+```bash
+# Daily Step 1 Research at 20:00 WIB
+./scripts/install_research_schedule.sh          # --remove to uninstall
+
+# Daily Staggered SFTP Upload at 02:00 AM (max 5 files / 24h)
+./scripts/install_staggered_upload.sh           # Add --with-process to run Step 2 first, --hour H, or --remove
+```
+
+---
+
+## Configuration (`config.yaml`)
+
+See [config.example.yaml](config.example.yaml) for all defaults. Key v3.2 sections:
+
+```yaml
+paths:
+  base_dir: "~/Desktop/microstock_generator"
+
+upscaling:
+  model: "ultramix-balanced-4x"
+  min_upscale_threshold_mp: 12.0     # Skip 4x Upscayl when raw >= 12 MP
+  max_output_megapixels: 20.0        # Lanczos supersampling cap
+  pre_upscale_sharpen: true          # Gentle USM on staging copy when Laplacian < 300
+  pre_upscale_sharpen_laplacian_threshold: 300.0
+
+segmentation:
+  model: "birefnet-general-lite"
+  enable_pymatting: true
+  flatten_white_matte_threshold: 250 # Snap RGB > 250 -> #FFFFFF pre-segmentation
+
+validation:
+  phash_threshold: 6                 # Within-batch duplicate threshold
+  portfolio_dedup_threshold: 9       # Cross-batch pHash threshold (reject distance < 10)
+  keyword_overlap_threshold: 0.65    # Max Jaccard keyword overlap across portfolio
+  enable_quantitative_qc: true       # Laplacian>=100, WhiteBG std<10 / var<5, Halo<0.15, ICC
+  enable_visual_clustering: true     # ORB feature clustering (max 3 variations/concept)
+  visual_cluster_max_per_concept: 3
+  min_batch_concepts: 4
+
+upload:
+  staggered_enabled: false
+  staggered_max_files_per_day: 5
+  staggered_interval_hours: 24.0
+  staggered_round_robin_batches: true
+
+video:
+  export_profile: "prores_hq"        # Apple ProRes 422 HQ .mov (default) or "h264_adobe" .mp4
+  strip_audio: true                  # FFmpeg -an removes native Veo audio
+  thumbnail_check_sec: 5.0           # Audits t=5.0s Adobe Stock preview frame
+```
+
+---
+
+## Global Event Catalog (43 Commercial Events)
+
+<details>
+<summary><b>📅 View All 43 Global Commercial Events (H-45..H-150 Buyer Horizon)</b></summary>
 
 | Month | Event ID | Event Name & Niche | Tier & Score | Primary Target Buyers |
 | :--- | :--- | :--- | :--- | :--- |
@@ -125,252 +288,41 @@ The Step 1 Research Engine rotates **43 Global Commercial & Cultural Events** ac
 | **Dec** | `new_years_eve_celebration` | New Year's Eve Celebration & Gold Bokeh | Tier 1 (97) | Year-end corporate reports, hospitality |
 | **Dec** | `winter_solstice_cabin` | Winter Solstice & Cozy Cabin Retreat | Tier 2 (85) | Hospitality, winter wellness, home fragrance |
 
+</details>
+
 ---
 
-## Quick Start (1-Click Launchers)
+## Microstock Compliance & Skills
 
-### Step 0: One-Time Prerequisites
-1. **Python 3.10, 3.11, or 3.12** (`brew install python@3.11` on macOS).
-2. **Upscayl** (free local 4x upscaler): Download from [upscayl.org](https://www.upscayl.org/) or `brew install --cask upscayl`.
-3. *(Optional)* **ExifTool** for inline IPTC/XMP embedding: `brew install exiftool`.
-
-### 1-Click Launchers (Codebase Root & Desktop)
-
-| Step | 1-Click Launcher | What It Does |
+| Agency | Core Technical Specifications | Pipeline Defense |
 |---|---|---|
-| **Step 1** | `Step1_Research_Prompts.command` | **1-Click Global Event Research:** Rotates 40+ global events (**5 events/day**, 45-day cooldown + multi-region Google Trends) and exports **one single file** (`prompts_*.txt`) with **3 Scene + 3 Isolated + 3 Flow Video** per event (**15 + 15 + 15 = 45 prompts total**). |
-| *(Manual)* | *Generate & Save Raw* | Copy prompts into your AI image/video generator and save raw PNG/JPG/MP4 files into `<batch>/raw/` (any filename is fine; Step 2 auto-renames outputs from `prompts_*.json` while keeping `.png`/`.jpg`/`.mp4` types). |
-| **Step 2** | `Step2_Process_And_Metadata.command` | **1-Click Unified Processing:** Processes **both** Images (Dedup → Vision QC & SEO → Smart Upscayl → PyMatting Anti-Halo/sRGB) and Google Flow Videos (5–60s & 1080p/4K check → 5s Thumbnail Vision QC → FFmpeg `-an` H.264 `yuv420p` → CSV + QA Sheet) with `caffeinate -i`. |
-| **Step 3** | `Step3_Upload_SFTP.command` | *(Optional)* Uploads pending `result/` images & videos to Adobe Stock SFTP (when SFTP is unlocked); otherwise upload via browser Drag & Drop + `Upload CSV`. |
-| **Reset** | `Reset_Generated_Files.command` | *(Cleanup)* Previews & deletes all generated outputs (`upscaled/`, `result/`, `rejected_*`, QA sheets, caches, `.portfolio_index.json`, `prompts/`, run logs) with `y/N` confirmation (`raw/` preserved unless `--include-raw`). |
+| **Adobe Stock (Images)** | 4–100 MP, ≤ 45 MB, sRGB, filename ≤ 30 chars, Title ≤ 70 chars (no commas), ≤ 50 keywords | Quantitative QC + Vision QC, ORB clustering, 3-tier SEO, PyMatting cutouts, XMP/CSV |
+| **Adobe Stock (Video)** | 5–60s, ≤ 3.9 GB, HD/2K/UHD/4K (16:9 / 9:16), 24/25/30/50/60 fps, ProRes/H.264, silent, Rec. 709 | FFmpeg `-an`, **ProRes 422 HQ `.mov`** (`yuv422p10le`, `bt709`) or `h264_adobe` `.mp4`, `t=5.0s` QC |
+| **Shutterstock / Freepik / Getty** | ≥ 4 MP, zero blur/fringe, strict `sRGB IEC61966-2.1`, tight crop, anti-spam | Pre-upscale USM + Upscayl 4x, global pHash (`<= 9`), ICC embedding, 3% crop |
 
-> 💡 Run offline portfolio analytics anytime via CLI: `./run.sh --report`
+**30-Second Adobe Stock Submission:**
+1. Drag & drop `result/*.jpg`, `*.png`, and `*.mov` into Adobe Stock Contributor (or run `Step3_Upload_SFTP.command` when SFTP is unlocked).
+2. Click **Upload CSV** → select `result/adobe_stock_metadata.csv`.
+3. Select all assets → check **"Created using generative AI tools"** (+ **"People and Property are fictional"** when applicable) → **Submit**.
 
-> 🪟 **Windows / Linux:** Use `run.bat` (Windows) or `./run.sh` (Linux/macOS). Launchers auto-create and self-heal `.venv`, and Desktop `.command` shortcuts automatically stay in sync with the repository.
-
----
-
-## Free-Tier AI Setup (Optional, $0)
-
-Without API keys, Step 1 uses the curated H-90..H-120 offline commercial library (with 120-day anti-repeat tracking) and Step 4 uses offline `LocalMetadataEngine`. For **live AI prompt synthesis** and **Vision QC + hyper-specific SEO metadata** (at **$0 / no credit card**):
-
-1. Copy `.env.example` to `.env`:
-   ```bash
-   cp .env.example .env
-   ```
-2. Add your free-tier keys inside `.env`:
-   - `GEMINI_API_KEY` — Primary Vision QC + SEO Metadata ([Google AI Studio](https://aistudio.google.com/apikey))
-   - `GROQ_API_KEY` — Primary fast 70B LLM for Step 1 Research ([Groq Console](https://console.groq.com/keys))
-   - `MISTRAL_API_KEY` *(optional)* — Fallback text provider ([Mistral](https://console.mistral.ai/))
-   - `OPENROUTER_API_KEY` *(optional)* — Fallback `:free` Vision & text provider ([OpenRouter](https://openrouter.ai/keys))
-   - `ADOBE_SFTP_USER` & `ADOBE_SFTP_PASS` *(optional, Step 5)* — From Adobe Stock Contributor Portal → Upload → SFTP (for qualified accounts).
+**Workspace Skills (Single Source of Truth):**
+- [microstock-adobe-stock](.agent/skills/microstock-adobe-stock/SKILL.md) — Commercial rules, v3.2 anti-rejection guardrails, 3-file prompt formulas, and SEO standards.
+- [microstock-analyst-qa](.agent/skills/microstock-analyst-qa/SKILL.md) — Quantitative QC thresholds, PyMatting/halo hygiene, and portfolio dedup standards.
+- [microstock-video-flow](.agent/skills/microstock-video-flow/SKILL.md) — Google Flow (Veo) prompting, ProRes `.mov` standards, and 5th-second QC.
 
 ---
 
-## Folder Structure Workflows
+## Security, Troubleshooting & License
 
-```text
-~/Desktop/microstock_generator/
-├── Step1_Research_Prompts.command      # Auto-synced Step 1 shortcut (macOS)
-├── Step2_Process_And_Metadata.command  # Auto-synced Step 2 Process + QC + SEO + CSV shortcut
-├── Step3_Upload_SFTP.command           # Auto-synced Step 3 SFTP Upload shortcut (optional)
-├── prompts/
-│   ├── prompts_YYYY-MM-DD_HHMMSS.txt   # Single unified 3-3-3 file (Scene + Isolated + Flow Video per event)
-│   ├── prompts_YYYY-MM-DD_HHMMSS.json  # Structured backup used for Step 2 auto-naming
-│   ├── event_history.json              # 45-day Global Event rotation memory
-│   └── prompt_history.json             # 120-day subject anti-repeat memory
-│
-└── lunar_new_year/                     # Batch folder (named after the event/theme)
-    ├── raw/                            # Drop your generated raw images (.jpg/.png) & Flow videos (.mp4) here
-    ├── rejected_similar/               # Filtered pHash duplicates
-    ├── rejected_ai_qa/                 # Rejected by Free-Tier Vision QC
-    ├── rejected_qa/                    # Failed technical validation
-    └── result/                         # 🏁 Ready for Adobe Stock!
-        ├── lunar_new_year_scn_01.jpg   # Production-ready sRGB JPEG / PNG / silent H.264 MP4
-        ├── lunar_new_year_vid_01.mp4   # Audio-stripped (-an), Rec. 709 yuv420p MP4
-        ├── adobe_stock_metadata.csv    # Ready for Adobe Stock "Upload CSV"
-        └── manifest.json               # SHA-256 & SFTP upload state tracker
-```
-
-All run reports are saved automatically to `<project>/logs/run_<mode>_YYYY-MM-DD_HHMMSS.txt`.
-
----
-
-## CLI Reference & Scheduled Automation
-
-```bash
-# Inspect environment, free-tier APIs, Upscayl, FFmpeg, ExifTool, and SFTP status
-./run.sh --dry-run
-
-# Step 1 (1-Click Unified Global Event Research — 1 file: 3 Scene + 3 Isolated + 3 Video per event)
-./run.sh --research-all                                        # Auto-rotates 5 distinct Global Events/day (15 Scene + 15 Isolated + 15 Video = 45 prompts)
-./run.sh --research-all --events 3 --per-type 3                # Custom event count / prompts per type
-./run.sh --research-all --niche "Lunar Chinese New Year 2027"  # Spotlight 1 specific event (3+3+3 = 9 prompts)
-
-# Step 1 (Targeted Image-only or Video-only research)
-./run.sh --research --count 12 --niche "Ramadan luxury"
-./run.sh --research-video --video-category vfx_overlay --count 8
-
-# Step 2: Process batches (Images + Google Flow Videos in 1 click)
-./run.sh
-./run.sh --input /path/to/batches --output /path/to/output
-./run.sh --only-video            # Process only .mp4/.mov video clips
-./run.sh --skip-video            # Process only images
-./run.sh --skip-upscale          # Bypass 4x Upscayl
-./run.sh --skip-ai-qa            # Force 100% offline metadata/QC
-./run.sh --no-remove-bg          # Keep original backgrounds (all scenes)
-./run.sh --type isolated         # Force transparent PNG output
-
-# Step 3: Adobe Stock SFTP Upload (Images + Videos)
-./run.sh --upload --dry-run      # Preview pending files without uploading
-./run.sh --upload                # Upload pending files to SFTP
-
-# Reset & Cleanup (delete upscaled/, result/, rejected_*, QA sheets, prompts/, run logs)
-./run.sh --reset --dry-run       # Preview everything that would be deleted
-./run.sh --reset                 # Interactive confirmation (preserves raw/)
-./run.sh --reset --keep-prompts  # Reset outputs/caches but keep prompts/ & histories
-./run.sh --reset --include-raw   # Full reset including raw/ input files
-./run.sh --reset --yes           # Non-interactive reset (skip confirmation)
-```
-
-### Optional Daily Schedules (macOS `launchd` — Zero Background Daemon)
-Both schedules use native macOS `launchd` (`RunAtLoad = false`, no `KeepAlive`), so **no background process stays running** (0% CPU / 0 MB RAM when idle — Python exits immediately after each run):
-
-1. **Daily Step 1 Research at 20:00 WIB** *(runs ONLY if Mac is awake/on during the 20:00 hour)*:
-   ```bash
-   ./scripts/install_research_schedule.sh          # Install & enable daily 20:00 WIB research
-   ./scripts/install_research_schedule.sh --remove # Uninstall & stop completely when not needed
-   ```
-2. **Daily Step 4 (Process) → Step 5 (SFTP Upload) at 02:00 AM**:
-   ```bash
-   ./scripts/install_daily_schedule.sh             # Install & enable daily 02:00 job
-   ./scripts/install_daily_schedule.sh --remove    # Uninstall scheduled job
-   ```
-
----
-
-## Configuration (`config.yaml`)
-
-Key settings in `config.yaml`:
-
-```yaml
-paths:
-  base_dir: "~/Desktop/microstock_generator"
-  output_dir: null
-
-metadata:
-  gemini_text_model: "gemini-3.8-flash"
-  max_title_chars: 70
-  min_keywords: 25
-  max_keywords: 50
-  strip_forbidden_words: true
-  embed_iptc_metadata: true
-  export_csv: true
-
-free_tier:
-  groq_model: "openai/gpt-oss-120b"
-  mistral_model: "mistral-small-latest"
-  openrouter_text_model: "openrouter/free"
-  openrouter_vision_model: "openrouter/free"
-  min_delay_sec: 4.5
-  enable_ai_qa: true
-  enable_vision_metadata: true
-
-research:
-  prompts_dir: null                  # null -> <base_dir>/prompts
-  default_prompt_count: 12
-  horizon_min_days: 90               # 3-4 months ahead buyer window
-  horizon_max_days: 120
-  history_retention_days: 120        # Daily subject anti-repeat history
-  events_per_day: 5                  # Distinct Global Events per --research-all run (5x3 = 15 per type)
-  prompts_per_type_per_event: 3      # 3 Scene + 3 Isolated + 3 Flow Video per event
-  event_cooldown_days: 45            # Days before a Global Event repeats
-  event_horizon_min_days: 45
-  event_horizon_max_days: 150
-
-logging:
-  logs_dir: "logs"
-
-upload:
-  sftp_host: "sftp.contributor.adobestock.com"
-  sftp_port: 22
-  max_retries: 3
-
-video:
-  min_duration_sec: 5.0
-  max_duration_sec: 60.0
-  allowed_fps: [24, 25, 30, 50, 60]  # Excludes 48 fps (auto-conforms to 30 fps)
-  allowed_resolutions: ["1920x1080", "2048x1080", "3840x2160", "4096x2160", "4096x2304", "1080x1920", "2160x3840", "2160x4096", "2304x4096"]
-  strip_audio: true                  # FFmpeg -an strips native Veo audio
-  export_profile: "prores_hq"        # "prores_hq" (Apple ProRes 422 HQ .mov, default) or "h264_adobe" (20M HD / 45M 4K CBR .mp4)
-  target_bitrate_hd_mbps: 20         # Prevents low-bitrate/low-size rejections on calm AI videos
-  target_bitrate_4k_mbps: 45
-  min_bitrate_hd_mbps: 14.0
-  min_bitrate_4k_mbps: 30.0
-  gop_size: 24
-  thumbnail_check_sec: 5.0           # Audits t=5.0s Adobe Stock preview frame
-```
-
----
-
-## Microstock Compliance Cheat-Sheet
-
-| Agency | Core Technical Specifications | Pipeline Solution |
-|---|---|---|
-| **Adobe Stock (Images)** | 4 – 100 MP, ≤ 45 MB, sRGB, filename ≤ 30 chars, Title ≤ 70 chars (no commas), ≤ 50 ranked keywords. | Vision QC + 3-tier SEO metadata, anti-halo cutouts, strict validator, `adobe_stock_metadata.csv`, ExifTool/Python XMP. |
-| **Adobe Stock (Video)** | 5–60s, ≤ 3.9 GB, HD/2K/UHD/4K (horiz. & 9:16), 24/25/30/50/60 fps, ProRes/H.264, silent/no music, Rec. 709, t=5s thumbnail. | FFmpeg `-an` audio strip + Apple ProRes 422 HQ (`.mov`, `yuv422p10le`, `bt709` default) or `h264_adobe` CBR `.mp4`, FPS conform, 3-frame `t=5.0s` filmstrip Vision QC & Video QA Sheet. |
-| **Shutterstock** | ≥ 4 MP, no blur/fringing, 8-bit RGB/sRGB. | Upscayl 4x AI models + Laplacian sharpness & exposure clipping checks. |
-| **Freepik** | High aesthetic fidelity, clean cutouts, anti-spam. | pHash deduplication + BiRefNet stray-pixel cleanup. |
-| **iStock / Getty** | Strict sRGB IEC61966-2.1 color profile, tight framing. | Automatic sRGB ICC embedding + 3% tight subject cropping. |
-
-### 💡 Submitting to Adobe Stock (30-Second Hybrid Finalization)
-1. Drag & drop all assets (`.jpg`, `.png`, `.mp4`) from `result/` into the Adobe Stock Contributor upload portal (or push via SFTP if enabled on your account).
-2. Click **Upload CSV** and select `result/adobe_stock_metadata.csv` to auto-fill Titles, Keywords, and Categories.
-3. Click **Select All** → check **"Created using generative AI tools"** (mandatory for AI assets) → **Submit for Review**.
-
-### 🎬 Video AI (Google Flow / Veo) Workflow (35% Royalty)
-1. **Prerequisite**: Install FFmpeg (`brew install ffmpeg` on macOS, `winget install Gyan.FFmpeg` on Windows, `sudo apt install ffmpeg` on Linux).
-2. **Step 1 (1-Click Global Event Prompts)**: Double-click `Step1_Research_Prompts.command` (runs `--research-all` to rotate Global Events daily and output **one single file** with 3 Scene + 3 Isolated + 3 Flow Video per event), or focus on a specific event: `./run.sh --research-all --niche "Lunar Chinese New Year 2027"`.
-3. **Generate in Flow**: Use `16:9` (or `9:16` for `vertical_broll`), `8s` base duration, and upscale any `720p` results to **`1080p` or `4K`** inside Flow before downloading `.mp4` files into `<batch>/raw/`.
-4. **Step 2 (1-Click Clean & QA)**: Double-click `Step2_Process_And_Metadata.command` (or `./run.sh`) — automatically processes both images and videos in one run. For videos, it strips native Veo audio (`-an`), normalizes H.264 `yuv420p` (`CRF 18`, `+faststart`), conforms non-standard FPS (e.g. `48 fps` → `30 fps`), audits the **5th-second thumbnail frame** (`t = 5.0s`) via 3-frame filmstrip Vision QC, generates `adobe_stock_metadata.csv`, and opens the QA contact sheet(s).
-5. **Skill Reference**: See [.agent/skills/microstock-video-flow/SKILL.md](.agent/skills/microstock-video-flow/SKILL.md) for Google Flow prompt rules and anti-rejection standards.
-
----
-
-## Security & Secret Protection
-
-- `.env`, `.env.*` (except empty `.env.example`), `logs/`, and `output/` are strictly gitignored in `.gitignore`.
-- Gemini REST fallback sends keys via the `x-goog-api-key` HTTP header (never in URL query strings).
-- `RunLogger` automatically redacts configured API keys, SFTP credentials, `Bearer` tokens, and `?key=` strings as `[REDACTED]` before writing to stdout or `logs/*.txt`.
-- System `curl` SFTP fallback uses a temporary `0600` `.netrc` file deleted immediately after transfer (credentials never appear in process arguments).
-- Built-in workspace skill [SKILL.md](.agent/skills/microstock-adobe-stock/SKILL.md) encodes Adobe Stock Generative AI legal/IP rules, prompt formulas, and 3-tier SEO metadata standards.
-
----
-
-## Troubleshooting & FAQ
+- **Security:** `.env`, `logs/`, and `output/` are gitignored; Gemini REST uses `x-goog-api-key` headers; `RunLogger` redacts secrets as `[REDACTED]`; `curl` SFTP uses temporary `0600` `.netrc` credentials.
 
 <details>
-<summary><b>1. macOS Gatekeeper blocks double-clicking .command files</b></summary>
+<summary><b>Troubleshooting FAQ (Gatekeeper, SFTP visibility, Incremental Re-runs)</b></summary>
 <br>
-Right-click the <code>.command</code> file → <b>Open</b> on first run, or run:
-<pre>chmod +x Step1_Research_Prompts.command Step2_Process_And_Metadata.command Step3_Upload_SFTP.command run.sh</pre>
+<b>1. macOS Gatekeeper blocks <code>.command</code> launchers:</b> Right-click → <b>Open</b> on first run, or run <code>chmod +x *.command run.sh</code>.<br><br>
+<b>2. SFTP missing in Adobe Stock Contributor:</b> Adobe Stock unlocks SFTP only after sufficient approval history; use browser Drag & Drop + <b>Upload CSV</b> until unlocked.<br><br>
+<b>3. Adding files vs. re-processing a batch:</b> Drop new raw files into <code>&lt;batch&gt;/raw/</code> and re-run Step 2 — processed <code>raw_hash</code> entries in <code>result/manifest.json</code> are skipped automatically. Delete <code>result/</code> to force a full re-process.
 </details>
 
-<details>
-<summary><b>2. Why is SFTP not visible in my Adobe Stock Contributor portal?</b></summary>
-<br>
-Adobe Stock only unlocks SFTP for qualified accounts with established approval history. Use standard browser Drag & Drop + the <b>Upload CSV</b> button (with <code>result/adobe_stock_metadata.csv</code>) until SFTP unlocks on your account.
-</details>
-
-<details>
-<summary><b>3. How do I add new images to an existing batch or force a full re-process?</b></summary>
-<br>
-<b>Adding new images:</b> Just drop new raw files into <code>&lt;batch&gt;/raw/</code> and double-click <code>Step2_Process_And_Metadata.command</code>. Already-processed files are automatically skipped (via SHA-256 <code>raw_hash</code> in <code>result/manifest.json</code>), and only the new files are processed and appended to <code>adobe_stock_metadata.csv</code>.<br><br>
-<b>Full re-process from scratch:</b> Delete or rename the existing <code>result/</code> folder inside that batch and re-run <code>Step2_Process_And_Metadata.command</code>.
-</details>
-
----
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+### License
+Distributed under the **MIT License**.

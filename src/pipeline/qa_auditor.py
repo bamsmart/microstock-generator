@@ -36,7 +36,13 @@ class VisionQAAuditor:
         self.config = config
         self.llm = llm_router or FreeTierLLMRouter(
             gemini_model=config.gemini_text_model,
+            gemini_fallback_models=config.gemini_fallback_models,
             groq_model=config.groq_model,
+            groq_vision_model=config.groq_vision_model,
+            nvidia_text_model=config.nvidia_text_model,
+            nvidia_vision_model=config.nvidia_vision_model,
+            github_text_model=config.github_text_model,
+            github_vision_model=config.github_vision_model,
             mistral_model=config.mistral_model,
             openrouter_text_model=config.openrouter_text_model,
             openrouter_vision_model=config.openrouter_vision_model,
@@ -57,6 +63,7 @@ class VisionQAAuditor:
         image_path: Path,
         asset_type: str = "scene",
         prompt_hint: Optional[str] = None,
+        quant_metrics: Optional[Dict[str, Any]] = None,
         log_callback=None,
     ) -> Dict[str, Any]:
         """
@@ -84,7 +91,7 @@ class VisionQAAuditor:
                 "passed": True,
                 "score": 1.0,
                 "detected_issues": [],
-                "reasons": ["Vision AI bypassed (no GEMINI_API_KEY or OPENROUTER_API_KEY in .env)."],
+                "reasons": ["Vision AI bypassed (no GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY, GITHUB_TOKEN, or OPENROUTER_API_KEY in .env)."],
                 "title": title,
                 "keywords": keywords,
                 "category_id": cat_id,
@@ -121,6 +128,7 @@ class VisionQAAuditor:
             "  - Focus & Artifacts: Soft focus, blurry silhouette edges, waxy/plastic over-smoothing, melting objects, or broken perspective.\n"
             "  - Isolated Cutout Integrity (CRITICAL if ISOLATED): Messy cast/drop shadows, translucent/fuzzy edges, color halos/fringing, cropped edges touching the frame border, or interior pixel gaps.\n"
             "  - Legal / Anatomy / Text: Extra fingers, distorted faces, garbled pseudo-text, logos, or watermarks.\n"
+            "  - Quantitative Pre-Checks: Factor in any supplied quantitative measurement warnings (reject if multiple warnings or borderline softness/dirty background are visible).\n"
             "Set 'passed': false if any clear technical, cutout, or commercial defect exists (score < 0.72).\n\n"
             "TASK 2 — ULTRA-SPECIFIC ADOBE STOCK SEO METADATA (describe ONLY what is visually present):\n"
             "  1. 'title' (max 70 chars, plain English phrase, NO commas, NO brand names, NO AI buzzwords):\n"
@@ -158,10 +166,14 @@ class VisionQAAuditor:
             "}"
         )
 
+        quant_summary = ""
+        if isinstance(quant_metrics, dict) and quant_metrics.get("llm_context_summary"):
+            quant_summary = f" Quantitative pre-checks: {quant_metrics['llm_context_summary']}."
+
         user_prompt = (
             f"Asset type: {asset_type.upper()} "
             f"({'isolated cutout on white/transparent background' if asset_type == 'isolated' else 'full-scene photograph/backdrop'}). "
-            f"Context hint: {theme_hint}. Evaluate quality and generate Adobe Stock SEO metadata."
+            f"Context hint: {theme_hint}.{quant_summary} Evaluate quality and generate Adobe Stock SEO metadata."
         )
 
         data, provider = self.llm.analyze_image_json(
@@ -284,7 +296,7 @@ class VisionQAAuditor:
                 "passed": True,
                 "score": 1.0,
                 "detected_issues": [],
-                "reasons": ["Vision AI bypassed (no GEMINI_API_KEY or OPENROUTER_API_KEY in .env)."],
+                "reasons": ["Vision AI bypassed (no GEMINI_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY, GITHUB_TOKEN, or OPENROUTER_API_KEY in .env)."],
                 "title": title,
                 "keywords": keywords,
                 "category_id": cat_id,

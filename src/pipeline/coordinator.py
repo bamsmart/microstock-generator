@@ -33,20 +33,38 @@ from .dedup import (
 from .logger import RunLogger
 from .manifest import ManifestManager, calculate_file_hash
 from .metadata import MetadataEngine
-from .postprocess import PostProcessor
+from .postprocess import PostProcessor, apply_unsharp_mask_file
 from .prompt_matcher import load_recent_prompt_entries, match_prompt_filename_stem
 from .qa_auditor import VisionQAAuditor
 from .qa_preview import generate_qa_contact_sheet, generate_video_qa_contact_sheet
+from .quantitative_qc import compute_laplacian_sharpness, run_quantitative_qc
 from .semantic_audit import SemanticAuditor
 from .upscaler import UpscaylEngine
 from .validator import TechnicalValidator
 from .video_processor import VideoProcessor
+from .visual_cluster import cluster_and_limit_variations
 
 Image.MAX_IMAGE_PIXELS = 250_000_000
+IMAGE_INPUT_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
 IMAGE_RESULT_EXTS = (".png", ".jpg", ".jpeg")
 VIDEO_RESULT_EXTS = (".mp4", ".mov")
 RESULT_EXTS = IMAGE_RESULT_EXTS + VIDEO_RESULT_EXTS
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
+
+
+def _safe_quarantine(src: Path, dest_dir: Path) -> bool:
+    """Safely move a rejected file into dest_dir, avoiding shutil.Error if target exists."""
+    try:
+        if not src.exists():
+            return False
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dst = dest_dir / src.name
+        if dst.exists():
+            dst.unlink(missing_ok=True)
+        shutil.move(str(src), str(dst))
+        return True
+    except (FileNotFoundError, OSError):
+        return False
 
 
 class _BatchLock:
@@ -144,6 +162,20 @@ def _save_stage_cache(cache_path: Path, data: Dict[str, Any]):
     except Exception:
         if temp_file.exists():
             temp_file.unlink(missing_ok=True)
+
+
+def _is_reusable_vision_cache(
+    cached_entry: Optional[Dict[str, Any]],
+    has_live_vision: bool,
+) -> bool:
+    """Reuse cached QC+SEO only if it wasn't an offline/local fallback when live Vision APIs are active."""
+    if not cached_entry:
+        return False
+    if has_live_vision:
+        provider = str(cached_entry.get("provider", "")).strip().lower()
+        if provider.startswith(("fallback_local", "offline_local_metadata")):
+            return False
+    return True
 
 
 class PipelineCoordinator:
@@ -594,6 +626,8 @@ class PipelineCoordinator:
             "reconciled": rec_res["reconciled"],
             "failed": total_failed,
             "ai_rejected": total_ai_rejected,
+            "diversity_blocked": bool(img_res.get("diversity_blocked", False)),
+            "concept_count": img_res.get("concept_count"),
             "video_passed": vid_res["passed"],
             "image_passed": img_res["passed"],
             "result_folder": result_folder,
@@ -659,9 +693,7 @@ class PipelineCoordinator:
             ok_img, reason = validate_raw_image_readable(p)
             if not ok_img:
                 self.log(f"  ❌ Corrupt/unreadable raw image quarantined: {p.name} ({reason})")
-                corrupt_rejected_folder.mkdir(parents=True, exist_ok=True)
-                if p.exists():
-                    shutil.move(p, corrupt_rejected_folder / p.name)
+                _safe_quarantine(p, corrupt_rejected_folder)
             else:
                 healthy_raw_images.append(p)
         pending_raw_images = healthy_raw_images
@@ -683,44 +715,36 @@ class PipelineCoordinator:
         if rejected_dups:
             self.log(f"  ⚠️ Filtered out {len(rejected_dups)} duplicate/very similar images.")
             dup_folder = folder / "rejected_similar"
-            dup_folder.mkdir(parents=True, exist_ok=True)
             for dup_img, original, dist in rejected_dups:
-                if dup_img.exists():
-                    shutil.move(dup_img, dup_folder / dup_img.name)
+                if _safe_quarantine(dup_img, dup_folder):
                     self.log(f"   -> Moved {dup_img.name} (Hamming dist: {dist} to {original.name})")
 
         # Cross-batch Portfolio Dedup Index (outside batch so it covers all past batches)
-        portfolio_dir = folder.parent
-        if self.config.base_dir is not None:
-            try:
-                base_res = self.config.base_dir.resolve()
-                fld_res = folder.resolve()
-                if (fld_res == base_res or base_res in fld_res.parents) and self.config.base_dir.exists():
-                    portfolio_dir = self.config.base_dir
-            except (PermissionError, OSError):
-                portfolio_dir = folder.parent
-        portfolio_index = PortfolioIndex(portfolio_dir / ".portfolio_index.json")
+        portfolio_index = self._resolve_portfolio_index(folder)
         raw_phashes: Dict[str, str] = {}
+        for img_path in kept_images:
+            if not img_path.exists():
+                continue
+            try:
+                raw_phashes[img_path.stem] = compute_phash(img_path)
+            except Exception:
+                raw_phashes[img_path.stem] = ""
+
         if getattr(self.config, "portfolio_dedup_enabled", True) and kept_images:
             cross_kept: List[Path] = []
             for img_path in kept_images:
                 if not img_path.exists():
                     continue
-                try:
-                    ph = compute_phash(img_path)
-                except Exception:
-                    ph = ""
-                raw_phashes[img_path.stem] = ph
+                ph = raw_phashes.get(img_path.stem, "")
                 match = portfolio_index.find_similar_phash(
                     ph,
-                    threshold=int(getattr(self.config, "portfolio_dedup_threshold", 6)),
-                    exclude_filename=sanitize_filename(img_path.stem, ext=".png", max_len=self.config.max_filename_chars),
+                    threshold=int(getattr(self.config, "portfolio_dedup_threshold", 9)),
+                    exclude_batch=folder.name,
+                    exclude_filename=None,
                 )
                 if match is not None:
                     prev_entry, dist = match
-                    dup_folder = folder / "rejected_similar"
-                    dup_folder.mkdir(parents=True, exist_ok=True)
-                    shutil.move(img_path, dup_folder / img_path.name)
+                    _safe_quarantine(img_path, folder / "rejected_similar")
                     self.log(
                         f"  ⚠️ Portfolio duplicate blocked: {img_path.name} closely matches "
                         f"'{prev_entry.get('batch')}/{prev_entry.get('filename')}' (Hamming dist={dist})"
@@ -745,12 +769,103 @@ class PipelineCoordinator:
             self.log(f"  • {img_path.name} -> {detected.upper()}")
         kept_images = existing_kept
 
+        # 1b. Quantitative Quality Control Gate (Sharpness, White BG, Halo, Noise, ICC) BEFORE Vision LLM & Upscaling
+        rejected_ai_folder = folder / "rejected_ai_qa"
+        ai_rejected_count = 0
+        quant_results_by_stem: Dict[str, Dict[str, Any]] = {}
+        if getattr(self.config, "enable_quantitative_qc", True) and kept_images:
+            self.log(f"\n[1b/5] Automated Quantitative QC Gate ({len(kept_images)} image(s))...")
+            kept_after_quant: List[Path] = []
+            for img_path in kept_images:
+                if not img_path.exists():
+                    continue
+                img_type = image_types.get(img_path.stem, "scene")
+                try:
+                    q_res = run_quantitative_qc(img_path, asset_type=img_type, config=self.config)
+                except Exception as e:
+                    self.log(f"  ⚠️ Quantitative QC skipped on {img_path.name}: {e}")
+                    kept_after_quant.append(img_path)
+                    continue
+
+                if not q_res["passed"]:
+                    ai_rejected_count += 1
+                    _safe_quarantine(img_path, rejected_ai_folder)
+                    labels = ", ".join(q_res.get("critical_failures", [])) or "quality_fail"
+                    reasons = "; ".join(q_res.get("failure_reasons", []))
+                    self.log(f"  ❌ Quantitative QC REJECTED [{labels}]: {img_path.name} -> {reasons}")
+                    continue
+
+                quant_results_by_stem[img_path.stem] = q_res
+                kept_after_quant.append(img_path)
+                self.log(f"  ✅ Quantitative QC PASS: {img_path.name} ({q_res['llm_context_summary']})")
+                for w in q_res.get("warnings", []):
+                    self.log(f"     ⚠️ {w}")
+            kept_images = kept_after_quant
+
+        if not kept_images:
+            self.log("⚠️ No images passed Quantitative Quality Control. Skipping Vision QC, upscaling and export.")
+            return {
+                "passed": 0,
+                "skipped": skipped_count,
+                "failed": len(pending_raw_images),
+                "ai_rejected": ai_rejected_count,
+                "validation_by_name": {},
+            }
+
+        # 1c. ORB Visual Clustering & Max 3 Variations per Concept + Batch Diversity Check
+        if getattr(self.config, "enable_visual_clustering", True) and len(kept_images) > 1:
+            pre_cluster_count = len(kept_images)
+            quality_scores = {
+                p: float(quant_results_by_stem.get(p.stem, {}).get("quality_score", 0.0))
+                for p in kept_images
+            }
+            cluster_res = cluster_and_limit_variations(
+                kept_images,
+                quality_scores=quality_scores,
+                max_per_cluster=int(getattr(self.config, "max_variations_per_cluster", 3)),
+                min_good_matches=int(getattr(self.config, "orb_min_good_matches", 25)),
+                ratio_test=float(getattr(self.config, "orb_ratio_test", 0.75)),
+                min_match_ratio=float(getattr(self.config, "orb_min_match_ratio", 0.18)),
+            )
+            excess = cluster_res.get("excess_rejected", [])
+            if excess:
+                dup_folder = folder / "rejected_similar"
+                max_var = int(getattr(self.config, "max_variations_per_cluster", 3))
+                self.log(
+                    f"\n[1c/5] ORB Visual Clustering: {len(excess)} excess variation(s) exceeded max {max_var}/concept..."
+                )
+                for item in excess:
+                    ex_path: Path = item["path"]
+                    _safe_quarantine(ex_path, dup_folder)
+                    self.log(
+                        f"  ⚠️ Max {max_var} variations exceeded (cluster #{item['cluster_id']}, "
+                        f"size={item['cluster_size']}): skipped {ex_path.name} -> kept top {max_var}: {item['kept_names']}"
+                    )
+            kept_images = cluster_res["kept"]
+
+            min_concepts = int(getattr(self.config, "min_batch_concepts", 4))
+            concept_count = int(cluster_res.get("concept_count", len(kept_images)))
+            if pre_cluster_count >= min_concepts and concept_count < min_concepts:
+                self.log(
+                    f"  ⚠️ Low batch concept diversity: detected {concept_count} distinct visual cluster(s) "
+                    f"(< {min_concepts} recommended). Mix >= {min_concepts} concepts or merge batches to avoid Similar Content flags."
+                )
+                if getattr(self.config, "enforce_batch_diversity", False):
+                    self.log("  ❌ Batch blocked by enforce_batch_diversity=True.")
+                    return {
+                        "passed": 0,
+                        "skipped": skipped_count,
+                        "failed": len(pending_raw_images),
+                        "ai_rejected": ai_rejected_count,
+                        "diversity_blocked": True,
+                        "concept_count": concept_count,
+                        "validation_by_name": {},
+                    }
+
         # 2. Free-Tier Vision QC + Adobe Stock SEO Metadata (cached per stem for stage-resumable retry)
         metadata_by_stem: Dict[str, Dict[str, Any]] = {}
         cached_meta = stage_cache.setdefault("meta_by_stem", {})
-        ai_rejected_count = 0
         qa_passed_images: List[Path] = []
-        rejected_ai_folder = folder / "rejected_ai_qa"
 
         if self.config.enable_ai_qa or self.config.enable_vision_metadata:
             self.log(f"\n[2/5] Free-Tier Vision QC & SEO Metadata ({len(kept_images)} images)...")
@@ -763,8 +878,9 @@ class PipelineCoordinator:
                 r_hash = raw_hashes.get(img_path.stem, "")
                 cached_entry = cached_meta.get(img_path.stem)
 
+                has_live_vision = bool(self.qa_auditor.llm.available_vision_providers())
                 if (
-                    cached_entry
+                    _is_reusable_vision_cache(cached_entry, has_live_vision=has_live_vision)
                     and cached_entry.get("raw_hash") == r_hash
                     and cached_entry.get("title")
                     and cached_entry.get("asset_type") == img_type
@@ -778,24 +894,28 @@ class PipelineCoordinator:
                             img_path,
                             asset_type=img_type,
                             prompt_hint=prompt_hint or folder.name,
+                            quant_metrics=quant_results_by_stem.get(img_path.stem),
                             log_callback=self.log,
                         )
                     except FileNotFoundError:
                         self.log(f"  ⏭️  Skipping missing raw asset: {img_path.name}")
                         continue
 
-                    cached_meta[img_path.stem] = {
-                        **meta_res,
-                        "asset_type": img_type,
-                        "raw_hash": r_hash,
-                    }
-                    _save_stage_cache(cache_path, stage_cache)
+                    new_is_fallback = str(meta_res.get("provider", "")).lower().startswith("fallback_local")
+                    old_is_real = _is_reusable_vision_cache(cached_entry, has_live_vision=True) and (
+                        cached_entry.get("raw_hash") == r_hash
+                    )
+                    if not (new_is_fallback and old_is_real):
+                        cached_meta[img_path.stem] = {
+                            **meta_res,
+                            "asset_type": img_type,
+                            "raw_hash": r_hash,
+                        }
+                        _save_stage_cache(cache_path, stage_cache)
 
                 if self.config.enable_ai_qa and not meta_res.get("passed", True):
                     ai_rejected_count += 1
-                    rejected_ai_folder.mkdir(parents=True, exist_ok=True)
-                    if img_path.exists():
-                        shutil.move(img_path, rejected_ai_folder / img_path.name)
+                    _safe_quarantine(img_path, rejected_ai_folder)
                     self.log(
                         f"  ❌ AI QC REJECTED [{idx}/{len(kept_images)}]: {img_path.name} "
                         f"(score={meta_res['score']}, provider={meta_res['provider']}) -> {meta_res['detected_issues'] or meta_res['reasons']}"
@@ -904,9 +1024,34 @@ class PipelineCoordinator:
                 upscale_ok = False
                 try:
                     temp_upscale_in.mkdir(parents=True, exist_ok=True)
+                    sharpen_enabled = bool(getattr(self.config, "pre_upscale_sharpen_enabled", True))
+                    sharpen_thresh = float(getattr(self.config, "pre_upscale_sharpen_laplacian_threshold", 300.0))
+                    sharpen_radius = float(getattr(self.config, "pre_upscale_sharpen_radius", 1.0))
+                    sharpen_amount = float(getattr(self.config, "pre_upscale_sharpen_amount", 0.5))
+
                     for img in group_imgs:
-                        if img.exists():
-                            shutil.copy2(img, temp_upscale_in / img.name)
+                        if not img.exists():
+                            continue
+                        staged_dst = temp_upscale_in / img.name
+                        lap_var = quant_results_by_stem.get(img.stem, {}).get("metrics", {}).get("laplacian_variance")
+                        if lap_var is None and sharpen_enabled:
+                            try:
+                                with Image.open(img) as im_lap:
+                                    rgb_lap = np.array(ImageOps.exif_transpose(im_lap).convert("RGB"))
+                                lap_var = compute_laplacian_sharpness(rgb_lap, asset_type=group_type)
+                            except Exception:
+                                lap_var = None
+
+                        if sharpen_enabled and lap_var is not None and lap_var < sharpen_thresh:
+                            if apply_unsharp_mask_file(img, staged_dst, radius=sharpen_radius, amount=sharpen_amount):
+                                self.log(
+                                    f"  🔪 Pre-upscale Unsharp Mask applied "
+                                    f"(Laplacian={lap_var:.1f} < {sharpen_thresh:.0f}): {img.name}"
+                                )
+                            else:
+                                shutil.copy2(img, staged_dst)
+                        else:
+                            shutil.copy2(img, staged_dst)
 
                     upscale_ok = self.upscaler.upscale_folder(
                         temp_upscale_in,
@@ -938,12 +1083,11 @@ class PipelineCoordinator:
         self.log(f"\n[4/5] High-Precision Post-Processing -> {result_folder}...")
 
         active_stems = {p.stem for p in qa_passed_images}
-        # Deduplicate upscaled_files by stem (preferring .png over .jpg/.jpeg)
-        raw_up_candidates = (
-            list(upscaled_folder.glob("*.png"))
-            + list(upscaled_folder.glob("*.jpg"))
-            + list(upscaled_folder.glob("*.jpeg"))
-        )
+        # Deduplicate upscaled_files by stem across all valid image extensions (case-insensitive, preferring .png)
+        raw_up_candidates = [
+            f for f in upscaled_folder.iterdir()
+            if f.is_file() and f.suffix.lower() in IMAGE_INPUT_EXTS and not f.name.startswith(".")
+        ]
         by_stem: Dict[str, Path] = {}
         for f in raw_up_candidates:
             if f.stem not in active_stems:
@@ -1061,9 +1205,7 @@ class PipelineCoordinator:
 
                 if not val_res["is_valid"]:
                     self.log(f"  ❌ Validation FAILED for {final_path.name}: {val_res['errors']}")
-                    rejected_qa_folder.mkdir(parents=True, exist_ok=True)
-                    if final_path.exists():
-                        shutil.move(final_path, rejected_qa_folder / final_path.name)
+                    _safe_quarantine(final_path, rejected_qa_folder)
                     continue
 
                 title = meta.get("title", "")
@@ -1304,8 +1446,9 @@ class PipelineCoordinator:
                 if getattr(self.config, "portfolio_dedup_enabled", True) and ph:
                     match = portfolio_index.find_similar_phash(
                         ph,
-                        threshold=int(getattr(self.config, "portfolio_dedup_threshold", 6)),
-                        exclude_filename=sanitize_filename(vid.stem, ext=vid_ext, max_len=self.config.max_filename_chars),
+                        threshold=int(getattr(self.config, "portfolio_dedup_threshold", 9)),
+                        exclude_batch=folder.name,
+                        exclude_filename=None,
                     )
                     if match is not None:
                         prev_entry, dist = match
@@ -1336,8 +1479,12 @@ class PipelineCoordinator:
                 r_hash = raw_hashes.get(vid.stem, "")
                 cached_entry = cached_meta.get(vid.stem)
 
+                has_live_vision = bool(
+                    (self.config.enable_ai_qa or self.config.enable_vision_metadata)
+                    and self.qa_auditor.llm.available_vision_providers()
+                )
                 if (
-                    cached_entry
+                    _is_reusable_vision_cache(cached_entry, has_live_vision=has_live_vision)
                     and cached_entry.get("raw_hash") == r_hash
                     and cached_entry.get("title")
                     and cached_entry.get("asset_type") == "video"
@@ -1385,13 +1532,18 @@ class PipelineCoordinator:
                     f"  ✅ Video QC PASSED ({meta_res.get('provider')}, score={meta_res.get('score')}): "
                     f"\"{meta_res.get('title')}\" | {len(meta_res.get('keywords', []))} kw"
                 )
-                cached_meta[vid.stem] = {
-                    **meta_res,
-                    "asset_type": "video",
-                    "raw_hash": r_hash,
-                }
+                new_is_fallback = str(meta_res.get("provider", "")).lower().startswith("fallback_local")
+                old_is_real = _is_reusable_vision_cache(cached_entry, has_live_vision=True) and (
+                    cached_entry.get("raw_hash") == r_hash
+                )
+                if not (new_is_fallback and old_is_real):
+                    cached_meta[vid.stem] = {
+                        **meta_res,
+                        "asset_type": "video",
+                        "raw_hash": r_hash,
+                    }
+                    _save_stage_cache(cache_path, stage_cache)
                 qa_passed.append((vid, probe, vcheck, kf, meta_res))
-                _save_stage_cache(cache_path, stage_cache)
 
             if not qa_passed:
                 return {

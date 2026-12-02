@@ -31,6 +31,10 @@ upscaling:
   skip_upscale_if_above_mp: 12.0
   target_max_megapixels: 20.0
   upscale_timeout_per_image_sec: 600  # Inactivity/stall timeout (resets while Upscayl makes progress; 0=off)
+  pre_upscale_sharpen_enabled: true
+  pre_upscale_sharpen_laplacian_threshold: 300.0
+  pre_upscale_sharpen_radius: 1.0
+  pre_upscale_sharpen_amount: 0.5
   models:
     isolated: "ultramix-balanced-4x"
     scene: "high-fidelity-4x"
@@ -41,6 +45,8 @@ segmentation:
   bg_output_dir: null                 # Optional separate folder for transparent cutouts
   bg_model: "birefnet-general-lite"
   fallback_bg_model: "isnet-general-use"
+  flatten_white_matte: true
+  white_matte_threshold: 250
   alpha_low_cut: 40
   alpha_high_snap: 200
   guided_filter_radius: 3
@@ -66,8 +72,22 @@ validation:
   max_halo_score: 0.28
   generate_qa_contact_sheet: true
   portfolio_dedup_enabled: true
-  portfolio_dedup_threshold: 6
+  portfolio_dedup_threshold: 9
   max_keyword_overlap_ratio: 0.65
+  enable_quantitative_qc: true
+  quant_min_laplacian_var: 100.0
+  quant_max_white_bg_std: 10.0
+  quant_min_white_bg_mean: 235.0
+  quant_max_white_bg_noise_var: 5.0
+  quant_max_halo_intensity: 0.15
+  quant_reject_on_critical: true
+  enable_visual_clustering: true
+  max_variations_per_cluster: 3
+  orb_min_good_matches: 25
+  orb_ratio_test: 0.75
+  orb_min_match_ratio: 0.18
+  min_batch_concepts: 4
+  enforce_batch_diversity: false
 
 semantic_audit:
   enabled: true
@@ -87,7 +107,12 @@ metadata:
 
 free_tier:
   groq_model: "openai/gpt-oss-120b"
-  mistral_model: "mistral-small-latest"
+  groq_vision_model: "qwen/qwen3.8-27b"
+  gemini_fallback_models: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+  nvidia_text_model: "qwen/qwen3.8-27b"
+  nvidia_vision_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
+  github_text_model: "openai/gpt-4o-mini"
+  github_vision_model: "openai/gpt-4o-mini"
   openrouter_text_model: "openrouter/free"
   openrouter_vision_model: "openrouter/free"
   min_delay_sec: 4.5
@@ -113,6 +138,9 @@ upload:
   sftp_host: "sftp.contributor.adobestock.com"
   sftp_port: 22
   max_retries: 3
+  staggered_enabled: false
+  staggered_max_files_per_day: 5
+  staggered_interval_hours: 24
 
 video:
   ffmpeg_bin: null

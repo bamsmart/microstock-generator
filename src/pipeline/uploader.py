@@ -10,20 +10,199 @@ Features:
 - All errors sanitized via redact_secrets() so credentials never leak to stdout or logs/*.txt
 """
 
+import json
 import os
 import shutil
 import socket
 import subprocess
 import tempfile
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from xml.sax.saxutils import escape as xml_escape
 
 from .config import PipelineConfig
 from .logger import redact_secrets
 from .manifest import ManifestManager, calculate_file_hash
 
 UPLOADABLE_EXTS = {".jpg", ".jpeg", ".png", ".mp4", ".mov"}
+
+
+def split_into_staggered_batches(
+    pending: List[Tuple[Path, Path]],
+    max_per_day: int = 5,
+) -> List[List[Tuple[Path, Path]]]:
+    """
+    Interleave pending files across different batch folders (concept diversification)
+    and chunk into daily sub-batches of at most `max_per_day` files.
+    """
+    if not pending:
+        return []
+    limit = max(1, int(max_per_day))
+    by_batch: Dict[str, List[Tuple[Path, Path]]] = {}
+    for fp, mp in pending:
+        batch_key = fp.parent.parent.name if fp.parent.name == "result" else fp.parent.name
+        by_batch.setdefault(batch_key, []).append((fp, mp))
+
+    # Round-robin across batches so every daily sub-batch mixes distinct themes
+    interleaved: List[Tuple[Path, Path]] = []
+    queues = [list(by_batch[k]) for k in sorted(by_batch.keys())]
+    while any(queues):
+        for q in queues:
+            if q:
+                interleaved.append(q.pop(0))
+
+    return [interleaved[i:i + limit] for i in range(0, len(interleaved), limit)]
+
+
+class StaggeredUploadState:
+    """Persistent daily upload state (.upload_schedule_state.json) enforcing 24h intervals."""
+
+    def __init__(self, state_path: Path):
+        self.path = state_path
+        self.data: Dict[str, Any] = self._load()
+
+    def _load(self) -> Dict[str, Any]:
+        if self.path.exists():
+            try:
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    return loaded
+            except Exception:
+                pass
+        return {
+            "last_upload_at": None,
+            "window_started_at": None,
+            "uploaded_in_window": 0,
+            "history": [],
+        }
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.path)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+    def remaining_quota_now(
+        self,
+        daily_limit: int = 5,
+        interval_hours: int = 24,
+        now: Optional[datetime] = None,
+    ) -> Tuple[int, Optional[datetime]]:
+        """Return (remaining_slots_in_current_window, next_eligible_at_if_zero)."""
+        limit = max(1, int(daily_limit))
+        win_iso = self.data.get("window_started_at") or self.data.get("last_upload_at")
+        if not win_iso or interval_hours <= 0:
+            return limit, None
+        try:
+            win_dt = datetime.fromisoformat(str(win_iso))
+        except Exception:
+            return limit, None
+        ref_now = now or datetime.now()
+        eligible_at = win_dt + timedelta(hours=int(interval_hours))
+        if ref_now >= eligible_at:
+            return limit, None
+        used = int(self.data.get("uploaded_in_window", limit))
+        remaining = max(0, limit - used)
+        if remaining > 0:
+            return remaining, None
+        return 0, eligible_at
+
+    def can_upload_now(
+        self,
+        interval_hours: int = 24,
+        now: Optional[datetime] = None,
+    ) -> Tuple[bool, Optional[datetime]]:
+        last_iso = self.data.get("last_upload_at")
+        if not last_iso or interval_hours <= 0:
+            return True, None
+        try:
+            last_dt = datetime.fromisoformat(str(last_iso))
+        except Exception:
+            return True, None
+        ref_now = now or datetime.now()
+        eligible_at = last_dt + timedelta(hours=int(interval_hours))
+        if ref_now >= eligible_at:
+            return True, None
+        return False, eligible_at
+
+    def record_upload(
+        self,
+        filenames: List[str],
+        interval_hours: int = 24,
+        now: Optional[datetime] = None,
+    ):
+        ref_now = now or datetime.now()
+        iso_ts = ref_now.isoformat(timespec="seconds")
+        win_iso = self.data.get("window_started_at")
+        reset_window = True
+        if win_iso and interval_hours > 0:
+            try:
+                win_dt = datetime.fromisoformat(str(win_iso))
+                if ref_now < win_dt + timedelta(hours=int(interval_hours)):
+                    reset_window = False
+            except Exception:
+                reset_window = True
+        if reset_window:
+            self.data["window_started_at"] = iso_ts
+            self.data["uploaded_in_window"] = len(filenames)
+        else:
+            self.data["uploaded_in_window"] = int(self.data.get("uploaded_in_window", 0)) + len(filenames)
+        self.data["last_upload_at"] = iso_ts
+        hist = self.data.setdefault("history", [])
+        hist.append({"uploaded_at": iso_ts, "count": len(filenames), "files": list(filenames)})
+        self.data["history"] = hist[-180:]
+        self.save()
+
+
+def generate_staggered_launchd_plist(
+    project_root: Path,
+    hour: int = 2,
+    minute: int = 0,
+) -> str:
+    """Generate a valid macOS launchd plist running staggered SFTP uploads every 24h."""
+    label = "com.microstock.generator.staggered_upload"
+    root_escaped = xml_escape(str(Path(project_root).resolve()))
+    hour_val = max(0, min(23, int(hour)))
+    min_val = max(0, min(59, int(minute)))
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0">\n'
+        '<dict>\n'
+        '    <key>Label</key>\n'
+        f'    <string>{label}</string>\n'
+        '    <key>ProgramArguments</key>\n'
+        '    <array>\n'
+        '        <string>/bin/bash</string>\n'
+        '        <string>-lc</string>\n'
+        f'        <string>cd &quot;{root_escaped}&quot; &amp;&amp; ./run.sh --upload --staggered</string>\n'
+        '    </array>\n'
+        '    <key>StartCalendarInterval</key>\n'
+        '    <dict>\n'
+        '        <key>Hour</key>\n'
+        f'        <integer>{hour_val}</integer>\n'
+        '        <key>Minute</key>\n'
+        f'        <integer>{min_val}</integer>\n'
+        '    </dict>\n'
+        '    <key>StandardOutPath</key>\n'
+        f'    <string>{root_escaped}/logs/staggered_upload_stdout.txt</string>\n'
+        '    <key>StandardErrorPath</key>\n'
+        f'    <string>{root_escaped}/logs/staggered_upload_stderr.txt</string>\n'
+        '    <key>RunAtLoad</key>\n'
+        '    <false/>\n'
+        '</dict>\n'
+        '</plist>\n'
+    )
 
 
 class AdobeSFTPUploader:
@@ -100,11 +279,12 @@ class AdobeSFTPUploader:
         self,
         pending: List[Tuple[Path, Path]],
         log_callback=print,
-    ) -> Tuple[int, int]:
+    ) -> Tuple[int, int, List[str]]:
         import paramiko
 
         uploaded = 0
         failed = 0
+        uploaded_names: List[str] = []
         manifests_cache: Dict[Path, ManifestManager] = {}
 
         transport = None
@@ -141,6 +321,7 @@ class AdobeSFTPUploader:
 
                 if ok:
                     uploaded += 1
+                    uploaded_names.append(file_path.name)
                     manifest = manifests_cache.setdefault(manifest_path, ManifestManager(manifest_path))
                     manifest.mark_uploaded(calculate_file_hash(file_path), file_path.name, remote_host=self.host)
                     log_callback(f"  ✅ [{idx}/{len(pending)}] Uploaded: {file_path.name}")
@@ -159,13 +340,13 @@ class AdobeSFTPUploader:
                 except Exception:
                     pass
 
-        return uploaded, failed
+        return uploaded, failed, uploaded_names
 
     def _upload_batch_curl(
         self,
         pending: List[Tuple[Path, Path]],
         log_callback=print,
-    ) -> Tuple[int, int]:
+    ) -> Tuple[int, int, List[str]]:
         """Fallback SFTP upload using system curl + temporary 0600 netrc file (no credentials in argv)."""
         curl_bin = shutil.which("curl")
         if not curl_bin:
@@ -173,6 +354,7 @@ class AdobeSFTPUploader:
 
         uploaded = 0
         failed = 0
+        uploaded_names: List[str] = []
         manifests_cache: Dict[Path, ManifestManager] = {}
 
         netrc_fd, netrc_path_str = tempfile.mkstemp(prefix="ms_sftp_", suffix=".netrc")
@@ -221,6 +403,7 @@ class AdobeSFTPUploader:
 
                 if ok:
                     uploaded += 1
+                    uploaded_names.append(file_path.name)
                     manifest = manifests_cache.setdefault(manifest_path, ManifestManager(manifest_path))
                     manifest.mark_uploaded(calculate_file_hash(file_path), file_path.name, remote_host=self.host)
                     log_callback(f"  ✅ [{idx}/{len(pending)}] Uploaded: {file_path.name}")
@@ -233,31 +416,91 @@ class AdobeSFTPUploader:
             except Exception:
                 pass
 
-        return uploaded, failed
+        return uploaded, failed, uploaded_names
 
     def upload_pending(
         self,
         base_dir: Path,
         custom_output: Optional[Path] = None,
         dry_run: bool = False,
+        staggered: Optional[bool] = None,
+        max_per_day: Optional[int] = None,
+        force_now: bool = False,
         log_callback=print,
     ) -> Dict[str, Any]:
-        """Discover and upload all pending production-ready assets to Adobe Stock SFTP."""
+        """Discover and upload pending assets to Adobe Stock SFTP (supports daily staggered sub-batches)."""
         pending = self.discover_pending_files(base_dir, custom_output=custom_output)
         log_callback(f"📦 Pending assets ready for Adobe Stock SFTP: {len(pending)}")
 
         if not pending:
             log_callback("✅ Nothing new to upload (all assets already uploaded or no result/ files found).")
-            return {"pending": 0, "uploaded": 0, "failed": 0, "dry_run": dry_run}
+            return {"pending": 0, "uploaded": 0, "failed": 0, "dry_run": dry_run, "staggered": False}
+
+        use_staggered = bool(
+            getattr(self.config, "staggered_upload_enabled", False) if staggered is None else staggered
+        )
+        daily_limit = max(1, int(max_per_day or getattr(self.config, "staggered_max_files_per_day", 5)))
+        interval_hours = max(1, int(getattr(self.config, "staggered_interval_hours", 24)))
+
+        batch_to_send = pending
+        sub_batches: List[List[Tuple[Path, Path]]] = [pending]
+        state: Optional[StaggeredUploadState] = None
+
+        if use_staggered:
+            sub_batches = split_into_staggered_batches(pending, max_per_day=daily_limit)
+            batch_to_send = sub_batches[0]
+            log_callback(
+                f"🗓️  Staggered Upload Mode: {len(pending)} pending file(s) split into "
+                f"{len(sub_batches)} daily sub-batch(es) (max {daily_limit}/day, {interval_hours}h interval)"
+            )
 
         if dry_run:
             log_callback("🔍 UPLOAD DRY-RUN (no files transferred):")
+            if use_staggered:
+                for day_idx, sb in enumerate(sub_batches, start=1):
+                    names = ", ".join(fp.name for fp, _ in sb)
+                    log_callback(f"  • Day {day_idx} ({len(sb)} file(s)): {names}")
+                return {
+                    "pending": len(pending),
+                    "uploaded": 0,
+                    "failed": 0,
+                    "dry_run": True,
+                    "staggered": True,
+                    "scheduled_days": len(sub_batches),
+                    "today_batch_size": len(batch_to_send),
+                }
             for idx, (fp, _) in enumerate(pending, start=1):
                 if not fp.exists():
                     continue
                 size_mb = fp.stat().st_size / (1024 * 1024)
                 log_callback(f"  • [{idx}/{len(pending)}] {fp.parent.parent.name}/{fp.parent.name}/{fp.name} ({size_mb:.2f} MB)")
-            return {"pending": len(pending), "uploaded": 0, "failed": 0, "dry_run": True}
+            return {"pending": len(pending), "uploaded": 0, "failed": 0, "dry_run": True, "staggered": False}
+
+        if use_staggered:
+            state = StaggeredUploadState(Path(base_dir) / ".upload_schedule_state.json")
+            if not force_now:
+                remaining_quota, eligible_at = state.remaining_quota_now(
+                    daily_limit=daily_limit, interval_hours=interval_hours
+                )
+                if remaining_quota <= 0 and eligible_at is not None:
+                    eligible_str = eligible_at.strftime("%Y-%m-%d %H:%M:%S")
+                    log_callback(
+                        f"⏳ Staggered upload cooldown active ({interval_hours}h interval). "
+                        f"Next sub-batch ({len(batch_to_send)} file(s)) eligible at {eligible_str}."
+                    )
+                    return {
+                        "pending": len(pending),
+                        "uploaded": 0,
+                        "failed": 0,
+                        "dry_run": False,
+                        "staggered": True,
+                        "deferred": True,
+                        "next_eligible_at": eligible_at.isoformat(timespec="seconds"),
+                        "scheduled_days": len(sub_batches),
+                        "today_batch_size": len(batch_to_send),
+                    }
+                if remaining_quota < len(batch_to_send):
+                    batch_to_send = batch_to_send[:remaining_quota]
 
         if not self.is_configured():
             log_callback(
@@ -265,16 +508,37 @@ class AdobeSFTPUploader:
                 "   Add ADOBE_SFTP_USER and ADOBE_SFTP_PASS to your local .env file (see .env.example),\n"
                 "   retrieved from https://contributor.stock.adobe.com/ -> Upload -> Learn more about SFTP."
             )
-            return {"pending": len(pending), "uploaded": 0, "failed": len(pending), "dry_run": False}
+            return {
+                "pending": len(pending),
+                "uploaded": 0,
+                "failed": len(batch_to_send),
+                "dry_run": False,
+                "staggered": use_staggered,
+            }
 
         transport = self.available_transport()
         if transport == "paramiko":
-            uploaded, failed = self._upload_batch_paramiko(pending, log_callback=log_callback)
+            uploaded, failed, uploaded_names = self._upload_batch_paramiko(batch_to_send, log_callback=log_callback)
         elif transport == "curl_sftp":
-            uploaded, failed = self._upload_batch_curl(pending, log_callback=log_callback)
+            uploaded, failed, uploaded_names = self._upload_batch_curl(batch_to_send, log_callback=log_callback)
         else:
             log_callback("❌ No SFTP transport available. Install paramiko: pip install paramiko")
-            return {"pending": len(pending), "uploaded": 0, "failed": len(pending), "dry_run": False}
+            return {
+                "pending": len(pending),
+                "uploaded": 0,
+                "failed": len(batch_to_send),
+                "dry_run": False,
+                "staggered": use_staggered,
+            }
+
+        if use_staggered and state is not None and uploaded > 0:
+            state.record_upload(uploaded_names, interval_hours=interval_hours)
+            remaining = len(pending) - uploaded
+            if remaining > 0:
+                log_callback(
+                    f"🗓️  Remaining {remaining} file(s) scheduled across next {max(1, len(sub_batches) - 1)} day(s) "
+                    f"(use ./scripts/install_staggered_upload.sh for automatic 24h launchd uploads)."
+                )
 
         log_callback(f"\n🎉 SFTP Upload Complete: {uploaded} uploaded, {failed} failed.")
         if uploaded > 0:
@@ -285,4 +549,12 @@ class AdobeSFTPUploader:
                 "  3. Select All -> Check 'Created using generative AI tools' -> Click 'Submit for Review'"
             )
 
-        return {"pending": len(pending), "uploaded": uploaded, "failed": failed, "dry_run": False}
+        return {
+            "pending": len(pending),
+            "uploaded": uploaded,
+            "failed": failed,
+            "dry_run": False,
+            "staggered": use_staggered,
+            "scheduled_days": len(sub_batches) if use_staggered else 1,
+            "today_batch_size": len(batch_to_send),
+        }

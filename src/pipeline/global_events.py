@@ -272,7 +272,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         "isolated_seeds": [
             "ornate brushed brass Moroccan fanoos lantern with solid matte panels",
             "polished solid gold crescent moon sculptural ornament on a flat base",
-            "matte cream ceramic bowl neatly filled with glossy brown medjool dates",
+            "matte terracotta ceramic bowl neatly filled with glossy brown medjool dates",
         ],
         "video_seeds": [
             _vid("seasonal_video", "16:9", "Ultra-slow smooth push-in", "Normal (Hero / Background)",
@@ -302,7 +302,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         "isolated_seeds": [
             "3D matte clay lavender awareness ribbon icon with smooth rounded edges",
             "matte navy and brushed steel acoustic stethoscope folded neatly",
-            "3D matte clay medical first-aid kit box in crisp white with coral cross",
+            "3D matte clay medical first-aid kit box in deep navy with coral cross",
         ],
         "video_seeds": [
             _vid("macro_aerial", "16:9", "Slow smooth macro drift", "Normal (Medical Visual)",
@@ -363,7 +363,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         ],
         "isolated_seeds": [
             "3D matte clay violet trophy cup icon with brushed gold handles",
-            "fresh yellow mimosa floral branch tied with a crisp cream cotton ribbon",
+            "fresh yellow mimosa floral branch tied with a dusty lavender satin ribbon",
             "hardcover plum purple leather executive notebook with a brass clasp",
         ],
         "video_seeds": [
@@ -423,7 +423,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         ],
         "isolated_seeds": [
             "fresh pink sakura cherry blossom twig with three opaque open blooms",
-            "matte cream ceramic bud vase holding a single pastel pink tulip",
+            "matte sage green ceramic bud vase holding a single coral pink tulip",
             "terracotta pot with a compact blooming pastel lavender hyacinth",
         ],
         "video_seeds": [
@@ -456,9 +456,9 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
             "clean architectural medical desk with closed linen chart folder and soft morning shadows",
         ],
         "isolated_seeds": [
-            "3D matte clay heart pulse icon in vibrant coral red and white",
+            "3D matte clay heart pulse icon in vibrant coral red and gold",
             "matte teal and brushed steel acoustic stethoscope folded neatly",
-            "3D matte clay medicine capsule bottle in sky blue and white",
+            "3D matte clay medicine capsule bottle in cobalt blue and amber",
         ],
         "video_seeds": [
             _vid("motion_bg", "16:9", "Ultra-slow horizontal pan", "Normal (Background)",
@@ -546,7 +546,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
             "modern accounting workspace flatlay with bound ledger book, ceramic mug and crisp daylight",
         ],
         "isolated_seeds": [
-            "matte white desktop calculator with crisp slate gray buttons",
+            "matte slate gray desktop calculator with brushed brass buttons",
             "3D matte clay gold dollar coin stack icon with clean beveled edges",
             "cognac brown leather bifold wallet standing upright",
         ],
@@ -608,8 +608,8 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
             "soft blush plaster backdrop with artisan kraft gift box tied in champagne satin bow and dried florals",
         ],
         "isolated_seeds": [
-            "square cream gift box tied neatly with a dusty rose satin ribbon bow",
-            "matte cream ceramic pitcher filled with compact blush pink peonies",
+            "square dusty rose gift box tied neatly with a champagne gold satin ribbon bow",
+            "matte terracotta ceramic pitcher filled with compact magenta pink peonies",
             "hardcover blush linen keepsake album with subtle gold foil spine",
         ],
         "video_seeds": [
@@ -704,7 +704,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         "isolated_seeds": [
             "3D matte clay rainbow heart icon with smooth rounded gradient facets",
             "cluster of six ceramic desk pencils in pastel rainbow colors",
-            "3D matte clay emblem of unity hands in warm pastel tones",
+            "3D matte clay interlocking unity ribbon emblem in warm rainbow tones",
         ],
         "video_seeds": [
             _vid("motion_bg", "16:9", "Slow smooth horizontal pan", "Normal (Background)",
@@ -978,9 +978,9 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
             "sunlit farmhouse pantry shelf with terracotta bowls, wooden cutting board and clean copy space",
         ],
         "isolated_seeds": [
-            "golden crusty artisan sourdough bread boule on clean white",
+            "golden crusty artisan sourdough bread boule with scored wheat pattern",
             "ripe deep purple fresh fig halved showing rich red interior",
-            "matte cream ceramic olive oil pouring bottle with dark wood cork",
+            "matte olive green ceramic olive oil pouring bottle with dark wood cork",
         ],
         "video_seeds": [
             _vid("macro_aerial", "16:9", "Ultra-slow macro pan", "Normal (Macro B-Roll)",
@@ -1101,8 +1101,8 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         ],
         "isolated_seeds": [
             "3D matte clay neural node sphere cluster in cobalt blue and teal",
-            "3D matte clay cloud server cube icon in slate navy and white",
-            "3D matte clay rocket launch icon in white, navy and coral orange",
+            "3D matte clay cloud server cube icon in slate navy and cyan",
+            "3D matte clay rocket launch icon in slate navy, silver and coral orange",
         ],
         "video_seeds": [
             _vid("motion_bg", "16:9", "Slow smooth forward dolly", "Normal (Background)",
@@ -1163,7 +1163,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         ],
         "isolated_seeds": [
             "ripe round bright orange pumpkin with a curved dark green stem",
-            "matte cream ceramic miniature pumpkin decor with smooth ribs",
+            "matte burnt terracotta ceramic miniature pumpkin decor with smooth ribs",
             "3D matte clay cute midnight purple witch hat with brass buckle",
         ],
         "video_seeds": [
@@ -1193,7 +1193,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         ],
         "isolated_seeds": [
             "3D matte clay green ribbon wellness badge with smooth rounded finish",
-            "matte cream stoneware herbal tea mug with matching wooden coaster",
+            "matte sage green stoneware herbal tea mug with matching walnut coaster",
             "soft linen-bound mindfulness journal in warm sage green",
         ],
         "video_seeds": [

@@ -9,15 +9,15 @@ This skill encodes senior microstock QA engineering standards for **Adobe Stock*
 
 ---
 
-## 1. Adobe Stock Rejection Taxonomy & Automated Defenses
+## 1. Adobe Stock Rejection Taxonomy & Automated Defenses (v3.2)
 
 | Adobe Stock Rejection Reason | Root Technical Cause | Automated Defense in Pipeline |
 |---|---|---|
-| **Quality Issues (Soft / Blurry at 100% Zoom)** | Over-upscaling 4 MP/16 MP inputs to 45–67 MP exposes synthetic upscaler softness & causes macOS swap thrashing | **Smart Adaptive Upscale + 16–20 MP Lanczos Supersampling**: Skip Upscayl if raw $\ge 12\text{ MP}$; cap output $\le 20\text{ MP}$ before heavy matting (`postprocess.py`) |
-| **Cutout Fringe / White Halo / Pixel Gaps (*Celah Pixel*)** | Imperfect alpha segmentation on `#FFFFFF` floor leaving white matte or micro-gaps inside dark objects | **BiRefNet-Lite + Guided Filter + Color-Projection Matting + `fill_interior_pinholes` + PyMatting `estimate_foreground_ml`** (MIT) + Halo Rim Detector (`validator.py`) |
-| **Compression Artifacts / Color Noise** | High ISO / synthetic grain amplified by 4x GAN upscaler | **`skimage.restoration.estimate_sigma`** wavelet noise check (`<= 12.0`) + **4:4:4 `quality=95` sRGB JPEG** |
-| **Similar Content (Account Spam Risk)** | Uploading near-identical angles/framing OR reusing $>65\%$ identical keywords across assets | **Within-batch pHash** (`<= 6`) + **Cross-batch `.portfolio_index.json`** + **OpenCLIP Semantic Cosine Audit** (`>= 0.92`) + **Keyword Jaccard Overlap Guard** (`<= 65%`) |
-| **Non-Compliant File / Metadata Error** | Missing sRGB ICC profile, wrong CSV columns, missing "Generative AI" disclosure, missing IPTC/XMP | Mandatory **`sRGB IEC61966-2.1`** ICC on PNG & JPEG, pure-Python lossless **Adobe XMP + EXIF** fallback when `exiftool` absent, `<= 30` char filenames |
+| **Quality Issues (Soft / Blurry at 100% Zoom)** | Over-upscaling exposes synthetic softness; soft pre-upscale textures | **Quantitative QC Pre-Gate (`Laplacian >= 100.0` @ 4 MP ROI)** + **Pre-Upscale Unsharp Mask (`Laplacian < 300.0`, `radius=1.0`, `amount=0.5` on staging copy)** + **Smart Adaptive Upscayl + `<= 20 MP` Lanczos Supersampling** (`postprocess.py`, `quantitative_qc.py`) |
+| **Cutout Fringe / White Halo / Pixel Gaps (*Celah Pixel*)** | Imperfect alpha segmentation or warm studio vignette around edges | **Pre-Segmentation White Matte Flattening (`RGB > 250 -> #FFFFFF`)** + **BiRefNet-Lite + Guided Filter + Color-Projection Matting + `fill_interior_pinholes` + PyMatting `estimate_foreground_ml`** (MIT) + **Outer Halo Quant Gate (`< 0.15`) & Halo Rim Detector** |
+| **Compression Artifacts / Color Noise** | High ISO / synthetic grain / off-white `#FFFFFF` floor variance amplified by 4x upscaler | **Quantitative White BG Check (`std < 10.0`, 2px-eroded `noise var < 5.0`)** + **`skimage.restoration.estimate_sigma` (`<= 12.0`)** + **4:4:4 `quality=95` sRGB JPEG** |
+| **Similar Content (Account Spam Risk)** | Uploading near-identical angles/framing, repetitive clusters, bulk-flooding, OR >65% keyword overlap | **Within-batch pHash (`<= 6`)** + **Cross-batch `.portfolio_index.json` pHash (`<= 9`, i.e., reject `< 10`)** + **ORB Visual Clustering (`max 3/concept`, `min 4 concepts/batch`)** + **OpenCLIP Semantic Cosine (`>= 0.92`)** + **Keyword Jaccard (`<= 65%`)** + **Staggered Upload (`<= 5/day`)** |
+| **Non-Compliant File / Metadata Error** | Missing sRGB ICC profile, wrong CSV columns, missing "Generative AI" disclosure, missing IPTC/XMP | Mandatory **`sRGB IEC61966-2.1`** ICC check (`quant_require_icc_profile`), pure-Python lossless **Adobe XMP + EXIF** fallback, `<= 30` char filenames |
 
 ---
 

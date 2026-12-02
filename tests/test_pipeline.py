@@ -385,7 +385,8 @@ def test_high_demand_researcher_offline_prompt_pack():
     router = FreeTierLLMRouter(min_delay_sec=0)
     router.groq_key = ""
     router.gemini_key = ""
-    router.mistral_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = ""
 
     researcher = HighDemandResearcher(llm_router=router)
@@ -410,6 +411,9 @@ def test_vision_qa_auditor_offline_fallback():
     cfg = load_config()
     router = FreeTierLLMRouter(min_delay_sec=0)
     router.gemini_key = ""
+    router.groq_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = ""
     auditor = VisionQAAuditor(cfg, llm_router=router)
 
@@ -526,6 +530,8 @@ def test_incremental_per_file_skip_already_in_result():
     cfg.enable_vision_metadata = False
     cfg.embed_iptc_metadata = False
     cfg.semantic_audit_enabled = False
+    cfg.enable_quantitative_qc = False
+    cfg.enable_visual_clustering = False
     cfg.export_csv = True
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -567,7 +573,9 @@ def test_llm_router_circuit_breaker_skips_dead_provider():
 
     router = FreeTierLLMRouter(min_delay_sec=0, timeout_sec=5)
     router.gemini_key = "dummy_key_1"
-    router.mistral_key = ""
+    router.groq_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = "dummy_key_2"
 
     assert router.available_vision_providers() == ["gemini", "openrouter"]
@@ -604,7 +612,8 @@ def test_daily_research_no_repeats_across_consecutive_days():
     router = FreeTierLLMRouter(min_delay_sec=0)
     router.groq_key = ""
     router.gemini_key = ""
-    router.mistral_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
     router.openrouter_key = ""
 
     researcher = HighDemandResearcher(llm_router=router)
@@ -703,6 +712,8 @@ def test_missing_result_asset_mid_run_skips_without_crash():
     cfg.enable_vision_metadata = False
     cfg.embed_iptc_metadata = False
     cfg.semantic_audit_enabled = False
+    cfg.enable_quantitative_qc = False
+    cfg.enable_visual_clustering = False
     cfg.export_csv = True
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -754,6 +765,8 @@ def test_retry_recovers_missing_metadata_and_csv_only():
     cfg.enable_vision_metadata = False
     cfg.embed_iptc_metadata = False
     cfg.semantic_audit_enabled = False
+    cfg.enable_quantitative_qc = False
+    cfg.enable_visual_clustering = False
     cfg.export_csv = True
 
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -829,6 +842,8 @@ def test_fase0_batch_lock_and_filename_collision_and_corrupt_quarantine():
         cfg.enable_vision_metadata = False
         cfg.embed_iptc_metadata = False
         cfg.semantic_audit_enabled = False
+        cfg.enable_quantitative_qc = False
+        cfg.enable_visual_clustering = False
         cfg.generate_qa_contact_sheet = False
 
         coord = PipelineCoordinator(cfg)
@@ -858,7 +873,10 @@ def test_fase0_upscaler_timeout_and_llm_cooldown_recovery():
     router = FreeTierLLMRouter(min_delay_sec=0, timeout_sec=5)
     router.transient_cooldown_sec = 0.05
     router.gemini_key = "dummy_key_g"
-    router.mistral_key = "dummy_key_m"
+    router.groq_key = "dummy_key_q"
+    router.nvidia_key = ""
+    router.github_key = ""
+    router.openrouter_key = ""
 
     router._record_failure("gemini", "timed out")
     assert "gemini" in router.available_vision_providers()
@@ -867,8 +885,8 @@ def test_fase0_upscaler_timeout_and_llm_cooldown_recovery():
     time.sleep(0.08)
     assert "gemini" in router.available_vision_providers()  # recovered after cooldown
 
-    router._record_failure("mistral", "401 unauthorized")
-    assert "mistral" not in router.available_vision_providers()
+    router._record_failure("groq", "401 unauthorized")
+    assert "groq" not in router.available_vision_providers()
 
     # 2. Upscayl watchdog timeout kills hung subprocess cleanly
     cfg = load_config()
@@ -1138,6 +1156,8 @@ def test_prompt_pack_auto_naming_preserves_asset_type():
         cfg.enable_vision_metadata = False
         cfg.embed_iptc_metadata = False
         cfg.semantic_audit_enabled = False
+        cfg.enable_quantitative_qc = False
+        cfg.enable_visual_clustering = False
         cfg.generate_qa_contact_sheet = False
 
         coord = PipelineCoordinator(cfg)

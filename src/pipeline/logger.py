@@ -12,6 +12,8 @@ from pathlib import Path
 _SECRET_ENV_VARS = (
     "GEMINI_API_KEY",
     "GROQ_API_KEY",
+    "NVIDIA_API_KEY",
+    "GITHUB_TOKEN",
     "MISTRAL_API_KEY",
     "OPENROUTER_API_KEY",
     "ADOBE_SFTP_USER",

@@ -14,7 +14,7 @@ FORBIDDEN_KEYWORDS = {
     "prompt", "photorealistic", "hyperrealistic", "unreal engine", "octane render", "trending", "4k", "8k", "hd",
 
     # Major Brands & Trademarks (strict non-compliance rejection)
-    "apple", "iphone", "ipad", "macbook", "samsung", "galaxy", "google", "android",
+    "apple logo", "apple inc", "apple watch", "imac", "airpods", "iphone", "ipad", "macbook", "samsung", "galaxy", "google", "android",
     "nike", "adidas", "puma", "gucci", "prada", "louis vuitton", "chanel", "hermes",
     "coca-cola", "cocacola", "coke", "pepsi", "starbucks", "mcdonalds", "disney", "marvel",
     "lego", "barbie", "sony", "playstation", "xbox", "nintendo", "tesla", "bmw", "mercedes",

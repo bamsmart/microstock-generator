@@ -65,6 +65,10 @@ class PipelineConfig:
     skip_upscale_if_above_mp: float = 12.0
     target_max_megapixels: float = 20.0
     upscale_timeout_per_image_sec: int = 600
+    pre_upscale_sharpen_enabled: bool = True
+    pre_upscale_sharpen_laplacian_threshold: float = 300.0
+    pre_upscale_sharpen_radius: float = 1.0
+    pre_upscale_sharpen_amount: float = 0.5
     model_isolated: str = "ultramix-balanced-4x"
     model_scene: str = "high-fidelity-4x"
     model_fallback: str = "ultramix-balanced-4x"
@@ -74,6 +78,8 @@ class PipelineConfig:
     bg_output_dir: Optional[Path] = None # Optional separate folder for transparent cutouts
     bg_model: str = "birefnet-general-lite"
     fallback_bg_model: str = "isnet-general-use"
+    flatten_white_matte: bool = True
+    white_matte_threshold: int = 250
     alpha_low_cut: int = 40
     alpha_high_snap: int = 200
     guided_filter_radius: int = 3
@@ -95,12 +101,26 @@ class PipelineConfig:
     jpeg_quality: int = 95
     dedup_phash_threshold: int = 6
     max_blur_effect: float = 0.45
-    max_noise_sigma: float = 12.0
+    max_noise_sigma: int = 12.0
     max_halo_score: float = 0.28
     generate_qa_contact_sheet: bool = True
     portfolio_dedup_enabled: bool = True
-    portfolio_dedup_threshold: int = 6
+    portfolio_dedup_threshold: int = 9
     max_keyword_overlap_ratio: float = 0.65
+    enable_quantitative_qc: bool = True
+    quant_min_laplacian_var: float = 100.0
+    quant_max_white_bg_std: float = 10.0
+    quant_min_white_bg_mean: float = 235.0
+    quant_max_white_bg_noise_var: float = 5.0
+    quant_max_halo_intensity: float = 0.15
+    quant_reject_on_critical: bool = True
+    enable_visual_clustering: bool = True
+    max_variations_per_cluster: int = 3
+    orb_min_good_matches: int = 25
+    orb_ratio_test: float = 0.75
+    orb_min_match_ratio: float = 0.18
+    min_batch_concepts: int = 4
+    enforce_batch_diversity: bool = False
 
     # Semantic Audit (Fase 4: OpenCLIP)
     semantic_audit_enabled: bool = True
@@ -111,7 +131,13 @@ class PipelineConfig:
 
     # Metadata & Compliance
     gemini_text_model: str = "gemini-3.8-flash"
+    gemini_fallback_models: List[str] = field(default_factory=lambda: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"])
     groq_model: str = "openai/gpt-oss-120b"
+    groq_vision_model: str = "qwen/qwen3.8-27b"
+    nvidia_text_model: str = "qwen/qwen3.8-27b"
+    nvidia_vision_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    github_text_model: str = "openai/gpt-4o-mini"
+    github_vision_model: str = "openai/gpt-4o-mini"
     mistral_model: str = "mistral-small-latest"
     openrouter_text_model: str = "openrouter/free"
     openrouter_vision_model: str = "openrouter/free"
@@ -142,6 +168,9 @@ class PipelineConfig:
     sftp_host: str = "sftp.contributor.adobestock.com"
     sftp_port: int = 22
     sftp_max_retries: int = 3
+    staggered_upload_enabled: bool = False
+    staggered_max_files_per_day: int = 5
+    staggered_interval_hours: int = 24
 
     # Video Pipeline (Google Flow / Veo -> Adobe Stock 35% Royalty)
     ffmpeg_bin: Optional[Path] = None
@@ -234,6 +263,12 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.skip_upscale_if_above_mp = float(upsc.get("skip_upscale_if_above_mp", cfg.skip_upscale_if_above_mp))
     cfg.target_max_megapixels = float(upsc.get("target_max_megapixels", cfg.target_max_megapixels))
     cfg.upscale_timeout_per_image_sec = int(upsc.get("upscale_timeout_per_image_sec", cfg.upscale_timeout_per_image_sec))
+    cfg.pre_upscale_sharpen_enabled = bool(upsc.get("pre_upscale_sharpen_enabled", cfg.pre_upscale_sharpen_enabled))
+    cfg.pre_upscale_sharpen_laplacian_threshold = float(
+        upsc.get("pre_upscale_sharpen_laplacian_threshold", cfg.pre_upscale_sharpen_laplacian_threshold)
+    )
+    cfg.pre_upscale_sharpen_radius = float(upsc.get("pre_upscale_sharpen_radius", cfg.pre_upscale_sharpen_radius))
+    cfg.pre_upscale_sharpen_amount = float(upsc.get("pre_upscale_sharpen_amount", cfg.pre_upscale_sharpen_amount))
     models = upsc.get("models", {})
     cfg.model_isolated = models.get("isolated", "ultramix-balanced-4x")
     cfg.model_scene = models.get("scene", cfg.model_scene)
@@ -246,6 +281,8 @@ def load_config(config_path: Path = None) -> PipelineConfig:
         cfg.bg_output_dir = _resolve_path(seg["bg_output_dir"])
     cfg.bg_model = seg.get("bg_model", "birefnet-general-lite")
     cfg.fallback_bg_model = seg.get("fallback_bg_model", "isnet-general-use")
+    cfg.flatten_white_matte = bool(seg.get("flatten_white_matte", cfg.flatten_white_matte))
+    cfg.white_matte_threshold = int(seg.get("white_matte_threshold", cfg.white_matte_threshold))
     cfg.alpha_low_cut = int(seg.get("alpha_low_cut", 40))
     cfg.alpha_high_snap = int(seg.get("alpha_high_snap", 200))
     cfg.guided_filter_radius = int(seg.get("guided_filter_radius", 3))
@@ -274,6 +311,20 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.portfolio_dedup_enabled = bool(val.get("portfolio_dedup_enabled", cfg.portfolio_dedup_enabled))
     cfg.portfolio_dedup_threshold = int(val.get("portfolio_dedup_threshold", cfg.portfolio_dedup_threshold))
     cfg.max_keyword_overlap_ratio = float(val.get("max_keyword_overlap_ratio", cfg.max_keyword_overlap_ratio))
+    cfg.enable_quantitative_qc = bool(val.get("enable_quantitative_qc", cfg.enable_quantitative_qc))
+    cfg.quant_min_laplacian_var = float(val.get("quant_min_laplacian_var", cfg.quant_min_laplacian_var))
+    cfg.quant_max_white_bg_std = float(val.get("quant_max_white_bg_std", cfg.quant_max_white_bg_std))
+    cfg.quant_min_white_bg_mean = float(val.get("quant_min_white_bg_mean", cfg.quant_min_white_bg_mean))
+    cfg.quant_max_white_bg_noise_var = float(val.get("quant_max_white_bg_noise_var", cfg.quant_max_white_bg_noise_var))
+    cfg.quant_max_halo_intensity = float(val.get("quant_max_halo_intensity", cfg.quant_max_halo_intensity))
+    cfg.quant_reject_on_critical = bool(val.get("quant_reject_on_critical", cfg.quant_reject_on_critical))
+    cfg.enable_visual_clustering = bool(val.get("enable_visual_clustering", cfg.enable_visual_clustering))
+    cfg.max_variations_per_cluster = int(val.get("max_variations_per_cluster", cfg.max_variations_per_cluster))
+    cfg.orb_min_good_matches = int(val.get("orb_min_good_matches", cfg.orb_min_good_matches))
+    cfg.orb_ratio_test = float(val.get("orb_ratio_test", cfg.orb_ratio_test))
+    cfg.orb_min_match_ratio = float(val.get("orb_min_match_ratio", cfg.orb_min_match_ratio))
+    cfg.min_batch_concepts = int(val.get("min_batch_concepts", cfg.min_batch_concepts))
+    cfg.enforce_batch_diversity = bool(val.get("enforce_batch_diversity", cfg.enforce_batch_diversity))
 
     # Semantic Audit (OpenCLIP)
     sem = data.get("semantic_audit", {})
@@ -295,6 +346,12 @@ def load_config(config_path: Path = None) -> PipelineConfig:
 
     ft = data.get("free_tier", {})
     cfg.groq_model = ft.get("groq_model", cfg.groq_model)
+    cfg.groq_vision_model = ft.get("groq_vision_model", cfg.groq_vision_model)
+    cfg.gemini_fallback_models = list(ft.get("gemini_fallback_models", cfg.gemini_fallback_models))
+    cfg.nvidia_text_model = ft.get("nvidia_text_model", cfg.nvidia_text_model)
+    cfg.nvidia_vision_model = ft.get("nvidia_vision_model", cfg.nvidia_vision_model)
+    cfg.github_text_model = ft.get("github_text_model", cfg.github_text_model)
+    cfg.github_vision_model = ft.get("github_vision_model", cfg.github_vision_model)
     cfg.mistral_model = ft.get("mistral_model", cfg.mistral_model)
     cfg.openrouter_text_model = ft.get("openrouter_text_model", cfg.openrouter_text_model)
     cfg.openrouter_vision_model = ft.get("openrouter_vision_model", cfg.openrouter_vision_model)
@@ -323,6 +380,11 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.sftp_host = sftp_cfg.get("sftp_host", cfg.sftp_host)
     cfg.sftp_port = int(sftp_cfg.get("sftp_port", cfg.sftp_port))
     cfg.sftp_max_retries = int(sftp_cfg.get("max_retries", cfg.sftp_max_retries))
+    cfg.staggered_upload_enabled = bool(sftp_cfg.get("staggered_enabled", cfg.staggered_upload_enabled))
+    cfg.staggered_max_files_per_day = int(
+        sftp_cfg.get("staggered_max_files_per_day", cfg.staggered_max_files_per_day)
+    )
+    cfg.staggered_interval_hours = int(sftp_cfg.get("staggered_interval_hours", cfg.staggered_interval_hours))
 
     vid_cfg = data.get("video", {})
     if "ffmpeg_bin" in vid_cfg and vid_cfg["ffmpeg_bin"]:
