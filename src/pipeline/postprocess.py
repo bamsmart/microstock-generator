@@ -13,7 +13,7 @@ Ultimate Post-Processing Engine for Commercial Microstock Assets:
 import io
 import platform
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 import numpy as np
 import cv2
 from PIL import Image, ImageCms, ImageOps
@@ -249,45 +249,55 @@ def punch_enclosed_background_holes(
     scale_ratio: float = 1.0
 ) -> np.ndarray:
     """
-    Punch trapped flat studio-background pockets (e.g. gaps between pine needles,
-    tag string holes, tassel gaps) BEFORE color-projection matting so their edges
-    also receive sub-pixel alpha and RGB decontamination.
-    Uses a specular/paper ring guard so glossy highlights and white tags are preserved.
+    Punch trapped flat studio-background pockets (e.g. icon frame interiors, table cells,
+    gaps between eucalyptus stems/leaves, tag string holes) BEFORE color-projection matting
+    so their inner edges also receive sub-pixel alpha and RGB decontamination.
+    Uses a specular/bright-cream ring guard so glossy highlights and white tags are preserved.
     """
     is_uniform, bg_color = _detect_uniform_bg(raw_rgb)
     if not is_uniform:
         return alpha
 
+    h, w = alpha.shape
     dist_bg = np.linalg.norm(raw_rgb.astype(np.float32) - bg_color, axis=2)
     chroma = np.max(raw_rgb, axis=2).astype(np.int16) - np.min(raw_rgb, axis=2).astype(np.int16)
 
     gray = cv2.cvtColor(raw_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
-    m = cv2.boxFilter(gray, cv2.CV_32F, (5, 5))
-    m2 = cv2.boxFilter(gray * gray, cv2.CV_32F, (5, 5))
+    # Use a 3x3 window so narrow 3-8px white slivers between stems/leaves still pass local_std
+    m = cv2.boxFilter(gray, cv2.CV_32F, (3, 3))
+    m2 = cv2.boxFilter(gray * gray, cv2.CV_32F, (3, 3))
     local_std = np.sqrt(np.maximum(0.0, m2 - m * m))
 
-    bg_cand = (alpha > 0) & (dist_bg <= 10.5) & (chroma <= 12) & (local_std <= 3.0)
+    bg_cand = (alpha > 0) & (dist_bg <= 14.0) & (chroma <= 14) & (local_std <= 5.0)
     if not np.any(bg_cand):
         return alpha
 
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bg_cand.astype(np.uint8), connectivity=8)
-    max_hole_area = int(150_000 * (scale_ratio / 4.0) ** 2)
-    min_hole_area = 12
+    max_hole_area = int(0.55 * h * w)
+    large_window_area = max(2000, int(0.005 * h * w))
+    min_hole_area = 10
     punch_mask = np.zeros_like(bg_cand)
     ker_ring = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
 
     for i in range(1, num_labels):
-        area = stats[i, cv2.CC_STAT_AREA]
+        area = int(stats[i, cv2.CC_STAT_AREA])
         if min_hole_area <= area <= max_hole_area:
             x, y, bw, bh, _ = stats[i]
             pad = 6
-            y0, y1 = max(0, y - pad), min(gray.shape[0], y + bh + pad)
-            x0, x1 = max(0, x - pad), min(gray.shape[1], x + bw + pad)
+            y0, y1 = max(0, y - pad), min(h, y + bh + pad)
+            x0, x1 = max(0, x - pad), min(w, x + bw + pad)
             comp = (labels[y0:y1, x0:x1] == i).astype(np.uint8)
             ring = (cv2.dilate(comp, ker_ring) > 0) & (comp == 0)
             if np.any(ring):
                 ring_vals = gray[y0:y1, x0:x1][ring]
-                if float(np.median(ring_vals)) < 185.0 and float(np.percentile(ring_vals, 15)) < 145.0:
+                ring_dists = dist_bg[y0:y1, x0:x1][ring]
+                ring_med = float(np.median(ring_vals))
+                ring_p15 = float(np.percentile(ring_vals, 15))
+                ring_dist_med = float(np.median(ring_dists))
+
+                is_colored_rim = (ring_med < 205.0 and ring_p15 < 175.0 and ring_dist_med >= 35.0)
+                is_large_window = (area >= large_window_area and ring_med < 220.0 and ring_dist_med >= 45.0)
+                if is_colored_rim or is_large_window:
                     punch_mask[y0:y1, x0:x1][comp > 0] = True
 
     if not np.any(punch_mask):
@@ -381,11 +391,12 @@ def trim_white_background_overshoot(
 
     min_rgb = np.min(rgb, axis=2)
     chroma = np.max(rgb, axis=2).astype(np.int16) - min_rgb.astype(np.int16)
+    dist_bg = np.linalg.norm(rgb.astype(np.float32) - bg_color, axis=2)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
     m = cv2.boxFilter(gray, cv2.CV_32F, (5, 5))
     m2 = cv2.boxFilter(gray * gray, cv2.CV_32F, (5, 5))
     local_std = np.sqrt(np.maximum(0.0, m2 - m * m))
-    neutral_white = (min_rgb >= 205) & (chroma <= 18) & (local_std <= 8.0)
+    neutral_white = (min_rgb >= 225) & (chroma <= 16) & (dist_bg <= 32.0) & (local_std <= 8.0)
 
     # Flood-connect neutral_white pixels in the collar to the exterior (alpha <= 20)
     candidate = ((alpha <= 20) | (collar & neutral_white)).astype(np.uint8)
@@ -420,11 +431,15 @@ def clean_stray_pixels(alpha: np.ndarray, min_area: int = 50) -> np.ndarray:
     return cleaned
 
 
-def fill_interior_pinholes(alpha: np.ndarray, max_pinhole_area: int = 64) -> np.ndarray:
+def fill_interior_pinholes(
+    alpha: np.ndarray,
+    max_pinhole_area: int = 64,
+    raw_rgb: Optional[np.ndarray] = None,
+) -> np.ndarray:
     """
     Seal tiny enclosed transparent pixel cracks/pinholes inside the solid subject
     (fixes 'celah pixel' / micro-gaps that trigger Adobe Stock Quality Rejections)
-    while preserving genuine large cutouts (such as mug handles or wreath centers).
+    while preserving genuine cutouts and real studio-background gaps between stems/leaves.
     """
     holes = (alpha < 200).astype(np.uint8)
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
@@ -435,12 +450,22 @@ def fill_interior_pinholes(alpha: np.ndarray, max_pinhole_area: int = 64) -> np.
         labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1]
     ]))) - {0}
 
+    bg_dist = None
+    if raw_rgb is not None and raw_rgb.shape[:2] == alpha.shape:
+        is_uniform, bg_color = _detect_uniform_bg(raw_rgb)
+        if is_uniform and float(np.min(bg_color)) >= 220.0:
+            bg_dist = np.linalg.norm(raw_rgb.astype(np.float32) - bg_color, axis=2)
+
     out = alpha.copy()
     for i in range(1, num_labels):
         if i in border_labels:
             continue
         if stats[i, cv2.CC_STAT_AREA] <= max_pinhole_area:
-            out[labels == i] = 255
+            comp_mask = labels == i
+            if bg_dist is not None and float(np.median(bg_dist[comp_mask])) <= 22.0:
+                # Genuine pure-white background gap (e.g. between leaves/twigs) — keep transparent!
+                continue
+            out[comp_mask] = 255
 
     return out
 
@@ -656,10 +681,17 @@ class PostProcessor:
                 # Stage 4: Exterior White/Shadow Collar Flood Trimmer
                 alpha = trim_white_background_overshoot(raw_rgb, alpha, scale_ratio=scale_ratio)
 
-                # Stage 5: Stray Debris Cleanup & Interior Pixel-Gap (Pinhole) Sealing
+                # Stage 5: Stray Debris Cleanup & Interior Pixel-Gap (Pinhole) Sealing (preserving real white-bg gaps)
                 if self.config.cleanup_stray_pixels:
                     alpha = clean_stray_pixels(alpha, min_area=self.config.stray_pixel_min_area)
-                alpha = fill_interior_pinholes(alpha, max_pinhole_area=max(64, int(36 * scale_ratio * scale_ratio)))
+                alpha = fill_interior_pinholes(
+                    alpha,
+                    max_pinhole_area=max(64, int(36 * scale_ratio * scale_ratio)),
+                    raw_rgb=raw_rgb,
+                )
+
+                # Stage 5b: Subtle 1-2px Anti-Aliased Boundary Smoothing (eliminates hard stair-stepping)
+                alpha = refine_alpha_boundary(alpha, feather_radius=0.75)
 
                 # Stage 6: Studio-Grade White Matte Removal & Deep-Core Anti-Halo Decontamination
                 if self.config.color_decontaminate:

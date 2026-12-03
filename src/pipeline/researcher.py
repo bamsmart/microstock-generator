@@ -6,7 +6,7 @@ Combines:
 2. Daily rotating 24 evergreen commercial verticals + Live Google Trends RSS signals
 3. Rolling 120-day Anti-Repeat History (`prompt_history.json`) so daily runs never repeat subjects
 4. Edge-Safe Isolated Studio Prompt Rules (prevents Adobe Stock halo/pixel-gap rejections)
-5. Free-Tier LLM synthesis (Groq -> Gemini Flash -> Mistral -> OpenRouter :free)
+5. Free-Tier LLM synthesis (Groq -> Gemini Flash/Lite -> NVIDIA NIM -> GitHub Models -> OpenRouter :free)
    with curated combinatorial offline commercial library when no API key is set or to top up slots.
 
 Outputs copy-paste ready prompt packs (.txt and .json) with Negative Prompts and <= 30 char filenames.
@@ -289,17 +289,18 @@ class HighDemandResearcher:
                 "and authentic surface micro-textures instead.\n"
                 "5. FOR 'scene' PROMPTS (3:2): Specify natural editorial lighting, 50mm prime lens, authentic textures, clear commercial "
                 "buyer utility, and generous clean negative copy space (left/right/upper third) for designer headlines.\n"
-                "6. FOR 'isolated' PROMPTS (1:1 — CRITICAL QUALITY GUARDRAILS TO PREVENT HALOS & PIXEL GAPS):\n"
-                "   - Subject MUST be solid, OPAQUE, medium-to-dark or rich-colored with crisp edges (matte ceramics, leather, "
-                "wood, cast iron, opaque fruit/bakery, hardcover books, kraft boxes, brass ornaments, matte 3D clay icons, succulents).\n"
-                "   - STRICTLY FORBIDDEN for isolated subjects: transparent/frosted glass, ice cubes, water droplets/condensation, "
-                "steam, smoke, mist, fur, hair, feathers, tassels, lace, mesh, thin strings, watercolor bleed, glitter, confetti, "
-                "or white-on-white objects.\n"
-                "   - MUST specify: 'isolated on a seamless pure white background (#FFFFFF), evenly lit background with zero gradient "
-                "and zero vignette, solid opaque subject with strong tonal contrast against the white, large softbox key light with a "
-                "subtle rim light separating every edge, shot with a 100mm macro lens at f/11 for edge-to-edge sharp focus, centered "
-                "full uncropped silhouette with 12% clean margin on all sides, no drop shadows, no cast shadows, no floor reflection, "
-                "clean noise-free surfaces, no floating particles, no props, no text, no logos, no watermarks'.\n"
+                "6. FOR 'isolated' PROMPTS (1:1 — CRITICAL QUALITY GUARDRAILS FOR GOOGLE FLOW / IMAGEN 4 TO PASS QUANTITATIVE QC):\n"
+                "   - Subject MUST be solid, OPAQUE, RICHLY COLORED (medium-to-dark saturated tones: forest green, cobalt navy, terracotta, "
+                "walnut wood, hammered brass, cast iron, deep berry/citrus, matte jewel-tone 3D clay icons) with crisp tactile micro-texture.\n"
+                "   - STRICTLY FORBIDDEN for isolated subjects: transparent/frosted glass, plastic/plant-based film, cellophane, membrane, "
+                "ice cubes, water droplets/condensation, steam, smoke, mist, fur, hair, feathers, tassels, lace, mesh, thin strings, "
+                "watercolor bleed, glitter, confetti, white/cream/ivory objects, OR pale pastel/smooth sugar-cookie subjects (they cause low Laplacian blur & gray studio vignettes).\n"
+                "   - NEVER use 'softbox' or 'studio sweep' (they trigger gray floor gradients). MUST specify: 'isolated on a flat pure solid white "
+                "background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette, richly colored solid opaque "
+                "subject with crisp tactile micro-texture and high tonal contrast against #FFFFFF, even shadowless high-key commercial lighting with clean "
+                "edge separation, no studio sweep floor, no backdrop falloff, shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus, "
+                "centered full uncropped silhouette with 12% clean pure-white margin on all sides, no drop shadows, no cast shadows, no contact shadow, "
+                "no floor reflection, clean noise-free surfaces, no grain, no floating particles, no props, no text, no logos, no watermarks'.\n"
                 "Respond ONLY in valid JSON with key 'prompts' containing a list of objects:\n"
                 '{"prompts": [{"asset_type": "scene"|"isolated", "aspect_ratio": "3:2"|"1:1", '
                 '"subject": "concise 3-6 word subject name", "theme": "...", "buyer": "...", '
@@ -1365,9 +1366,10 @@ class HighDemandResearcher:
                     "2. ZERO BUZZWORDS/TEXT: Never use '8k', '4k', 'hd', 'photorealistic', 'hyperrealistic', "
                     "'unreal engine', 'octane render', 'masterpiece', 'award winning'. Always include 'no text, no logos, no watermarks'.\n"
                     "3. SCENE (3:2): Authentic materials, natural daylight, 50mm lens, generous clean copy space.\n"
-                    "4. ISOLATED (1:1): Solid OPAQUE high-contrast object ONLY (no glass, ice, droplets, steam, smoke, fur, "
-                    "feathers, lace, glitter, watercolor); '#FFFFFF' pure white seamless background, zero gradient/vignette, "
-                    "100mm macro f/11, centered with 12% margin, no drop/cast shadows.\n"
+                    "4. ISOLATED (1:1 — GOOGLE FLOW / IMAGEN 4): Solid OPAQUE RICHLY COLORED high-contrast object with crisp tactile micro-texture ONLY "
+                    "(NO glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel/smooth sugar cookies); "
+                    "flat pure solid '#FFFFFF' digital white canvas, zero gradient/gray tint/vignette, even shadowless high-key lighting (NEVER 'softbox' or 'studio sweep'), "
+                    "100mm macro f/11 razor-sharp edge-to-edge focus, centered with 12% margin, no drop/cast/contact shadows.\n"
                     "5. VIDEO (Google Flow / Veo): Smooth steady camera (locked tripod, ultra-slow dolly, gentle pan, steady aerial), "
                     "never whip pan/shaky/fast cuts; keep t=5.0s thumbnail frame sharp and clear. If vfx_overlay, use solid '#000000' black background.\n"
                     "Respond ONLY in valid JSON with key 'prompts' containing objects:\n"

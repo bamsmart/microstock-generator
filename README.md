@@ -6,7 +6,7 @@
 [![Cost](https://img.shields.io/badge/cost-100%25%20Free--Tier%20%2F%20%240-brightgreen.svg)](#free-tier-ai-setup-optional-0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
 
-A **$0 / Free-Tier Hybrid Microstock Automation Pipeline (v3.2)** covering **high-demand seasonal research**, **tool-separated prompt generation**, **Quantitative QC + ORB visual clustering**, **Free-Tier Vision QC & 3-tier Adobe Stock SEO metadata**, **pre-upscale sharpening + 4x AI super-resolution**, **white-matte anti-halo transparent cutouts**, **FFmpeg ProRes `.mov` / H.264 video preparation**, **XMP/IPTC & CSV export**, and **staggered SFTP upload**.
+A **$0 / Free-Tier Hybrid Microstock Automation Pipeline (v3.3)** covering **high-demand seasonal research**, **tool-separated prompt generation**, **Quantitative QC + ORB visual clustering**, **Free-Tier Vision QC & 3-tier Adobe Stock SEO metadata**, **pre-upscale sharpening + 4x AI super-resolution**, **enclosed-window & anti-halo transparent cutouts**, **FFmpeg ProRes `.mov` / H.264 video preparation**, **XMP/IPTC & CSV export**, and **staggered SFTP upload**.
 
 > 💡 **1-Click Hybrid Workflow (3 Launchers):** Double-click `Step1_Research_Prompts.command` to export **3 separate `.txt` files** (Gemini Scene `.jpg`, Google Flow Isolated `.png`, Google Flow Video `.mov`) → drop raw assets into `<batch>/raw/` → double-click `Step2_Process_And_Metadata.command` → upload `result/` + `adobe_stock_metadata.csv` manually or via `Step3_Upload_SFTP.command` (`--staggered`, max `5/day`). Run `./run.sh --report` anytime for offline portfolio analytics.
 
@@ -14,7 +14,7 @@ A **$0 / Free-Tier Hybrid Microstock Automation Pipeline (v3.2)** covering **hig
 
 ## 📑 Table of Contents
 1. [End-to-End Pipeline Architecture](#end-to-end-pipeline-architecture)
-2. [Core v3.2 Capabilities](#core-v32-capabilities)
+2. [Core v3.3 Capabilities](#core-v33-capabilities)
 3. [Quick Start (1-Click Launchers)](#quick-start-1-click-launchers)
 4. [Free-Tier AI Setup (Optional, $0)](#free-tier-ai-setup-optional-0)
 5. [Folder Structure](#folder-structure)
@@ -54,15 +54,15 @@ flowchart TD
 
 ---
 
-## Core v3.2 Capabilities
+## Core v3.3 Capabilities
 
-- **3-File Tool-Specific Step 1 Prompts (`--research-all`):** Rotates **43 Global Commercial Events** (`event_history.json` 45-day cooldown) across the **H-45..H-150 buyer window**, blends 10-country **Google Trends RSS**, validates every prompt against banned-word/surface/aspect rules (`prompt_validation_log.jsonl`), and writes **3 separate `.txt` files**:
+- **3-File Tool-Specific Step 1 Prompts (`--research-all`):** Rotates **43 Global Commercial Events** (`event_history.json` 45-day cooldown) across the **H-45..H-150 buyer window**, blends 10-country **Google Trends RSS**, validates every prompt against banned-word/surface/pastel/film/aspect rules (`prompt_validation_log.jsonl`), and writes **3 separate `.txt` files**:
   - `prompts_scene_jpg_<ts>.txt` — **Gemini** Scene photography (`3:2`, `.jpg` output).
-  - `prompts_isolated_png_<ts>.txt` — **Google Flow** Isolated `#FFFFFF` cutouts (`1:1`, `.png` output, edge-safe opaque subjects).
+  - `prompts_isolated_png_<ts>.txt` — **Google Flow** Isolated flat digital `#FFFFFF` cutouts (`1:1`, `.png` output, richly colored opaque tactile subjects, zero `"softbox"`/`"studio sweep"`).
   - `prompts_video_mov_<ts>.txt` — **Google Flow (Veo)** AI motion clips (`16:9` / `9:16`, `.mov` output).
 - **Anti-Similar-Content Defense (Global pHash + ORB Clustering + OpenCLIP):** Checks within-batch pHash (`<= 6`), cross-batch `.portfolio_index.json` pHash (`<= 9`, rejecting Hamming distance `< 10`), ORB + Lowe ratio visual clustering (**Max 3 variations per concept**, **Min 4 distinct concepts per batch**), Keyword Jaccard overlap (`<= 65%`), and optional OpenCLIP `ViT-B-32` cosine similarity (`>= 0.92`).
-- **Pre-LLM Quantitative QC & Pre-Upscale Sharpening:** Measures 4 MP ROI Laplacian sharpness (`>= 100.0`), 2px-eroded `#FFFFFF` floor variance (`std < 10.0`, `noise var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before spending Vision quota, then injects those exact metrics into `VisionQAAuditor` and applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) to a staging copy when `Laplacian < 300.0` (never mutating `raw/`).
-- **Anti-Halo Matting & 16–20 MP Smart Supersampling:** Flattens near-white matte borders (`RGB > 250 -> #FFFFFF`) prior to BiRefNet-Lite + Guided Filter + Color-Projection + `fill_interior_pinholes` + PyMatting `estimate_foreground_ml` (MIT), skips Upscayl when raw inputs are already `>= 12 MP`, caps output at `<= 20 MP` via Lanczos, and exports sRGB `IEC61966-2.1` assets + pure-Python lossless Adobe XMP/EXIF.
+- **Pre-LLM Quantitative QC & Pre-Upscale Sharpening:** Measures 4 MP ROI Laplacian sharpness (`>= 100.0`), 2px-eroded `#FFFFFF` floor uniformity (`std < 10.0`) & true high-frequency noise (`var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before spending Vision quota, then injects those exact metrics into `VisionQAAuditor` and applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) to a staging copy when `Laplacian < 300.0` (never mutating `raw/`).
+- **Anti-Halo Matting, Enclosed-Window Punching & 16–20 MP Supersampling:** Flattens near-white matte borders (`RGB > 250 -> #FFFFFF`) prior to BiRefNet-Lite + Guided Filter + enclosed `#FFFFFF` window/sliver punching (up to 55% image area & `3x3` narrow-gap detection) + Color-Projection Matting + background-aware `fill_interior_pinholes` + `refine_alpha_boundary` anti-aliased edge smoothing + PyMatting `estimate_foreground_ml` (MIT), skips Upscayl when raw inputs are already `>= 12 MP`, caps output at `<= 20 MP` via Lanczos, and exports sRGB `IEC61966-2.1` assets + pure-Python lossless Adobe XMP/EXIF.
 - **Per-File Incremental Manifest & Prompt Auto-Naming:** SHA-256 `raw_hash` tracking in `result/manifest.json` processes only newly added files; `prompts_*.json` auto-renames random generator filenames to SEO stems (`<= 30 chars`) while strictly preserving `.jpg`/`.png`/`.mov`/`.mp4`.
 - **FFmpeg ProRes `.mov` / H.264 Video Processing:** Strips native Veo audio (`-an`), normalizes non-standard framerates (e.g. `48 -> 30 fps`), exports **Apple ProRes 422 HQ `.mov`** (`yuv422p10le`, `bt709`, default) or `h264_adobe` CBR `.mp4`, audits a 3-frame `t=5.0s` thumbnail filmstrip via Vision QC, and renders `qa_video_contact_sheet.jpg`.
 - **Staggered SFTP Upload Scheduler (`--staggered`):** Distributes uploads round-robin across batches capped at `5 files / 24h` (default) using `.upload_schedule_state.json` to prevent Adobe Stock spam/velocity flags.
@@ -306,7 +306,7 @@ video:
 3. Select all assets → check **"Created using generative AI tools"** (+ **"People and Property are fictional"** when applicable) → **Submit**.
 
 **Workspace Skills (Single Source of Truth):**
-- [microstock-adobe-stock](.agent/skills/microstock-adobe-stock/SKILL.md) — Commercial rules, v3.2 anti-rejection guardrails, 3-file prompt formulas, and SEO standards.
+- [microstock-adobe-stock](.agent/skills/microstock-adobe-stock/SKILL.md) — Commercial rules, v3.3 ultimate anti-rejection prompting, 3-file prompt formulas, and SEO standards.
 - [microstock-analyst-qa](.agent/skills/microstock-analyst-qa/SKILL.md) — Quantitative QC thresholds, PyMatting/halo hygiene, and portfolio dedup standards.
 - [microstock-video-flow](.agent/skills/microstock-video-flow/SKILL.md) — Google Flow (Veo) prompting, ProRes `.mov` standards, and 5th-second QC.
 

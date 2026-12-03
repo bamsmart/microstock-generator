@@ -18,20 +18,22 @@ from typing import Any, Dict, List, Optional, Tuple
 # Isolated (cutout) studio recipe — research-based (Adobe Stock quality standards)
 # ---------------------------------------------------------------------------
 ISOLATED_RECIPE_PARTS: List[Tuple[Tuple[str, ...], str]] = [
-    (("#ffffff", "white background"), "isolated on a seamless pure white background (#FFFFFF)"),
-    (("zero gradient", "no gradient"), "evenly lit background with zero gradient and zero vignette"),
-    (("opaque",), "solid opaque subject with a well-defined silhouette and strong tonal contrast against the white"),
-    (("rim light", "edge light"), "large softbox key light with a subtle rim light separating every edge from the background"),
-    (("f/11", "edge-to-edge"), "shot with a 100mm macro lens at f/11 for edge-to-edge sharp focus, no depth-of-field blur"),
-    (("uncropped", "fully in frame"), "centered and fully in frame, full uncropped silhouette with about 12% clean margin on all sides"),
-    (("no drop shadow", "no cast shadow"), "no drop shadows, no cast shadows, no floor reflection"),
-    (("noise-free", "no grain"), "clean noise-free surfaces with natural micro-texture, no grain, no blur"),
+    (("#ffffff", "white background"), "isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette"),
+    (("zero gradient", "no gradient"), "evenly lit uniform pure white #FFFFFF backdrop with zero studio sweep floor and zero backdrop falloff"),
+    (("opaque",), "richly colored solid opaque subject with crisp tactile micro-texture, sharp dark-edged silhouette, and high tonal contrast against #FFFFFF"),
+    (("high-key", "shadowless", "edge separation"), "even shadowless high-key commercial lighting with clean edge separation"),
+    (("f/11", "edge-to-edge"), "shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus across every surface detail, zero depth-of-field blur"),
+    (("uncropped", "fully in frame"), "centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides"),
+    (("no drop shadow", "no cast shadow"), "no drop shadows, no cast shadows, no contact shadow, no floor reflection"),
+    (("noise-free", "no grain"), "clean noise-free surfaces with crisp fine detail, no grain, no haze, no blur"),
     (("no floating", "no loose"), "no floating particles, no loose fragments, no props"),
 ]
 
 # Subjects/materials whose edges break automatic background removal (halo, gaps, fringing)
 ISOLATED_EDGE_RISK_TERMS = {
     "glass": "transparent glass edges", "transparent": "transparency", "translucent": "translucency",
+    "semi-transparent": "semi-transparent edges", "film": "translucent/thin film edges",
+    "plastic film": "translucent plastic film", "cellophane": "translucent cellophane", "membrane": "thin translucent membrane",
     "frosted": "frosted/translucent material", "crystal": "transparent crystal", "condensation": "condensation droplets",
     "droplet": "water droplets", "droplets": "water droplets", "ice cube": "ice cubes", "ice cubes": "ice cubes",
     "steam": "steam wisps", "smoke": "smoke wisps", "mist": "mist", "vapor": "vapor", "splash": "liquid splash",
@@ -45,9 +47,10 @@ ISOLATED_EDGE_RISK_TERMS = {
 }
 
 NEGATIVE_PROMPT_ISOLATED = (
-    "shadow, cast shadow, drop shadow, gradient background, gray background, vignette, halo, fringe, soft edges, "
-    "blur, depth of field, noise, grain, jpeg artifacts, cropped, cut off, out of frame, props, text, letters, "
-    "logo, watermark, glass, transparency, smoke, steam, fur, hair strands, floating particles, reflection"
+    "shadow, cast shadow, drop shadow, contact shadow, studio sweep, cyclorama floor, gradient background, "
+    "gray background, off-white tint, vignette, halo, fringe, soft edges, blur, depth of field, pastel washout, "
+    "noise, grain, jpeg artifacts, cropped, cut off, out of frame, props, text, letters, logo, watermark, "
+    "glass, film, cellophane, transparency, smoke, steam, fur, hair strands, floating particles, reflection"
 )
 
 NEGATIVE_PROMPT_SCENE = (
@@ -88,8 +91,9 @@ def assess_isolation_risk(prompt: str) -> List[str]:
 
 
 _WHITE_SUBJECT_PAT = re.compile(
-    r"(?:^|\b)(?:matte\s+|crisp\s+|pure\s+|solid\s+|off-)?(?:white|ivory|snow-white|cream)"
-    r"\b(?!\s+background|\s+seamless|\s+marble|\s+surface|\s+rim|\s+label|\s+button|\s+accent|\s+birch)",
+    r"(?:^|\b)(?:(?:matte\s+|crisp\s+|pure\s+|solid\s+|off-)?(?:white|ivory|snow-white|cream)"
+    r"\b(?!\s+background|\s+seamless|\s+marble|\s+surface|\s+rim|\s+label|\s+button|\s+accent|\s+birch|\s+canvas|\s+backdrop|\s+margin)"
+    r"|pastel\b|pale\s+(?:pink|blue|yellow|mint|lavender|blush|beige)\b|sugar\s+cookie\b)",
     re.IGNORECASE,
 )
 
@@ -258,7 +262,7 @@ ISOLATED_SUBJECTS: List[Dict] = [
     {"subject": "3D clay piggy bank in coral pink with a gold coin", "buyer": "Banking, savings, personal finance apps", "months": [1, 4]},
     {"subject": "3D clay calendar icon with a red binding", "buyer": "Scheduling apps, planners, HR tools", "months": [12, 1]},
     {"subject": "matte stainless steel insulated water bottle", "buyer": "Fitness, hydration, eco products", "months": [5, 6, 7]},
-    {"subject": "hand-painted pastel easter eggs in a neat cluster", "buyer": "Easter retail, greeting cards", "months": [3, 4]},
+    {"subject": "hand-painted botanical ceramic easter eggs in cobalt blue, emerald and terracotta", "buyer": "Easter retail, greeting cards", "months": [3, 4]},
     {"subject": "brown corrugated cardboard shipping box with closed flaps", "buyer": "E-commerce, logistics, delivery apps", "months": [11, 12]},
     {"subject": "kraft paper shopping bag with folded paper handles", "buyer": "Retail sales, Black Friday, eco packaging", "months": [10, 11]},
     {"subject": "3D clay green four-leaf clover", "buyer": "St. Patrick's Day promos, luck concepts", "months": [2, 3]},
@@ -325,14 +329,14 @@ def _rank_by_months(items: List[Dict], target_months: List[int], rotation_seed: 
 
 def build_offline_isolated_prompt(subject: str, view: str) -> str:
     return (
-        f"Professional studio product photograph of a {subject}, {view}, "
-        "isolated on a seamless pure white background (#FFFFFF), evenly lit background with zero gradient and zero vignette, "
-        "solid opaque subject with a well-defined silhouette and strong tonal contrast against the white, "
-        "large softbox key light with a subtle rim light separating every edge from the background, "
-        "shot with a 100mm macro lens at f/11 for edge-to-edge sharp focus, "
-        "centered and fully in frame, full uncropped silhouette with about 12% clean margin on all sides, "
-        "no drop shadows, no cast shadows, no floor reflection, clean noise-free surfaces with natural micro-texture, "
-        "no floating particles, no loose fragments, no props, no text, no logos, no watermarks"
+        f"Commercial studio cutout photograph of a {subject}, {view}, "
+        "isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette, "
+        "richly colored solid opaque subject with crisp tactile micro-texture, sharp dark-edged silhouette, and high tonal contrast against #FFFFFF, "
+        "even shadowless high-key commercial lighting with clean edge separation, no studio sweep floor, no backdrop falloff, "
+        "shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus across every surface detail, zero depth-of-field blur, "
+        "centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides, "
+        "no drop shadows, no cast shadows, no contact shadow, no floor reflection, clean noise-free surfaces with crisp fine detail, "
+        "no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks"
     )
 
 

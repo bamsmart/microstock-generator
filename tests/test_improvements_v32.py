@@ -752,3 +752,101 @@ def test_503_fast_cooldown_jitter_and_smart_vision_cache_retry(monkeypatch):
     assert _is_reusable_vision_cache({"provider": "offline_local_metadata", "title": "Leaf"}, has_live_vision=True) is False
     assert _is_reusable_vision_cache({"provider": "offline_local_metadata", "title": "Leaf"}, has_live_vision=False) is True
     assert _is_reusable_vision_cache(None, has_live_vision=True) is False
+
+
+def test_v33_smooth_white_bg_no_false_noisy_white_and_ultimate_prompt_guards():
+    from src.pipeline.prompt_library import build_offline_isolated_prompt, validate_single_prompt
+
+    cfg = load_config()
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp = Path(tmp_dir)
+        # 1. Smooth noise-free white background with mild studio rolloff (242..255 -> std ~ 3.8, res_var < 0.5)
+        #    MUST PASS Quantitative QC (no false-positive noisy_white)
+        img = _make_crisp_textured_image(size=(600, 600))
+        rolloff = np.linspace(242, 255, 600, dtype=np.uint8)[None, :, None]
+        bg_mask = np.min(img, axis=2) >= 245
+        img[bg_mask] = np.broadcast_to(rolloff, img.shape)[bg_mask]
+        smooth_path = tmp / "smooth_white_iso.jpg"
+        Image.fromarray(img, mode="RGB").save(smooth_path, format="JPEG", quality=95)
+        q_smooth = run_quantitative_qc(smooth_path, asset_type="isolated", config=cfg)
+        assert q_smooth["passed"] is True, f"Smooth studio white should pass: {q_smooth['failure_reasons']}"
+        assert q_smooth["metrics"]["white_bg_std"] > 2.5
+        assert q_smooth["metrics"]["white_bg_noise_var"] < 5.0
+
+    # 2. Prompt validator flags translucent film & pastel/sugar-cookie isolated traps
+    film_issues = validate_single_prompt({
+        "asset_type": "isolated",
+        "subject": "biodegradable plant-based film roll",
+        "prompt": build_offline_isolated_prompt("biodegradable plant-based film roll", "front view"),
+    })
+    assert any("film" in i for i in film_issues)
+
+    pastel_issues = validate_single_prompt({
+        "asset_type": "isolated",
+        "subject": "pastel bunny-shaped sugar cookie",
+        "prompt": build_offline_isolated_prompt("pastel bunny-shaped sugar cookie", "front view"),
+    })
+    assert any("low-contrast" in i for i in pastel_issues)
+
+    # 3. Ultimate isolated prompt has zero 'softbox' and passes validator cleanly on richly colored opaque subject
+    clean_prompt = build_offline_isolated_prompt("forest green stitched leather wallet", "front view")
+    assert "softbox" not in clean_prompt.lower()
+    assert "#ffffff" in clean_prompt.lower()
+    assert validate_single_prompt({
+        "asset_type": "isolated",
+        "subject": "forest green stitched leather wallet",
+        "prompt": clean_prompt,
+    }) == []
+
+
+def test_v33_cutout_punches_gold_icon_windows_eucalyptus_slivers_and_smooths_edges():
+    from src.pipeline.postprocess import (
+        color_projection_matting,
+        fill_interior_pinholes,
+        punch_enclosed_background_holes,
+        refine_alpha_boundary,
+        remove_white_matte_smart,
+    )
+
+    # 1. Gold Tax Form Icon: large enclosed #FFFFFF window (>30% area) + small cells inside bright gold frame
+    rgb_gold = np.full((400, 400, 3), 255, dtype=np.uint8)
+    alpha_gold = np.zeros((400, 400), dtype=np.uint8)
+    # Outer gold frame
+    rgb_gold[40:360, 40:360] = [215, 175, 65]
+    # Giant enclosed white interior (260x260 = 67,600 px = 42% of image)
+    rgb_gold[70:330, 70:330] = [255, 255, 255]
+    # Inner horizontal gold bar creating upper & lower white windows
+    rgb_gold[180:210, 70:330] = [215, 175, 65]
+    # Simulate BiRefNet leaving the entire icon interior opaque (alpha = 255)
+    alpha_gold[40:360, 40:360] = 255
+
+    a_punched = punch_enclosed_background_holes(rgb_gold, alpha_gold, scale_ratio=1.0)
+    assert a_punched[120, 200] == 0, "Upper giant white window inside gold frame must be punched"
+    assert a_punched[270, 200] == 0, "Lower giant white window inside gold frame must be punched"
+    assert a_punched[55, 200] == 255, "Gold frame itself must remain opaque"
+
+    # Full edge-smoothing + anti-halo chain on gold frame produces smooth edges with near-zero halo
+    a_mat = color_projection_matting(rgb_gold, a_punched, scale_ratio=1.0)
+    a_smooth = refine_alpha_boundary(a_mat, feather_radius=0.75)
+    clean_rgb, clean_a = remove_white_matte_smart(rgb_gold, a_smooth, alpha_floor=20)
+    assert np.any((clean_a > 0) & (clean_a < 255)), "Boundary should have smooth anti-aliased transition pixels"
+    rgba_gold = np.dstack((clean_rgb, clean_a))
+    assert detect_outer_contour_halo_intensity(rgba_gold, ring_px=3) < 0.05
+
+    # 2. Eucalyptus Branch: narrow 5px white sliver trapped between pale silvery-sage leaves
+    rgb_euc = np.full((300, 300, 3), 255, dtype=np.uint8)
+    alpha_euc = np.zeros((300, 300), dtype=np.uint8)
+    rgb_euc[60:220, 80:220] = [160, 175, 160]  # silvery sage green
+    alpha_euc[60:220, 80:220] = 255
+    # 5x40 narrow white sliver trapped between leaves (200 px)
+    rgb_euc[110:150, 145:150] = [255, 255, 255]
+    # 4x4 genuine dark-leaf pinhole crack (16 px)
+    alpha_euc[80:84, 100:104] = 0
+
+    a_euc_punched = punch_enclosed_background_holes(rgb_euc, alpha_euc, scale_ratio=1.0)
+    assert a_euc_punched[130, 147] == 0, "Narrow white sliver between sage leaves must be punched"
+
+    # fill_interior_pinholes with raw_rgb seals dark-leaf pinhole but preserves real white-bg sliver
+    a_euc_sealed = fill_interior_pinholes(a_euc_punched, max_pinhole_area=400, raw_rgb=rgb_euc)
+    assert a_euc_sealed[130, 147] == 0, "Real white-bg sliver must NOT be refilled by fill_interior_pinholes"
+    assert a_euc_sealed[82, 102] == 255, "Genuine dark-leaf pinhole crack must still be sealed"

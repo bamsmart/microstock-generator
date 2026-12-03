@@ -424,7 +424,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         "isolated_seeds": [
             "fresh pink sakura cherry blossom twig with three opaque open blooms",
             "matte sage green ceramic bud vase holding a single coral pink tulip",
-            "terracotta pot with a compact blooming pastel lavender hyacinth",
+            "terracotta pot with a compact blooming deep plum and emerald hyacinth",
         ],
         "video_seeds": [
             _vid("seasonal_video", "16:9", "Slow smooth horizontal pan", "Normal (Background)",
@@ -516,7 +516,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
             "pastel sage studio table with woven wicker basket, painted ceramic eggs and generous copy space",
         ],
         "isolated_seeds": [
-            "cluster of three matte pastel ceramic easter eggs in mint, blush and butter yellow",
+            "cluster of three hand-painted ceramic easter eggs in cobalt blue, emerald green and warm terracotta",
             "carved solid pale oak wooden bunny figurine in minimalist modern silhouette",
             "woven natural wicker picnic basket with closed double lids",
         ],
@@ -703,7 +703,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         ],
         "isolated_seeds": [
             "3D matte clay rainbow heart icon with smooth rounded gradient facets",
-            "cluster of six ceramic desk pencils in pastel rainbow colors",
+            "cluster of six matte ceramic desk pencils in rich jewel-tone colors",
             "3D matte clay interlocking unity ribbon emblem in warm rainbow tones",
         ],
         "video_seeds": [

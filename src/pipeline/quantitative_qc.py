@@ -132,11 +132,11 @@ def measure_white_background_metrics(
     eroded_bg = cv2.erode(bg_mask.astype(np.uint8), np.ones((5, 5), dtype=np.uint8)) > 0
     noise_eval_mask = eroded_bg if int(np.count_nonzero(eroded_bg)) >= 64 else bg_mask
 
+    # Measure ONLY true high-frequency noise (3x3 Gaussian residual), NOT low-frequency
+    # shading variance (bright_channel_var == std^2), which is already governed by white_bg_std < 10.0.
     bright_mask = noise_eval_mask & (min_rgb >= 235)
     if int(np.count_nonzero(bright_mask)) >= 64:
-        res_var = float(np.var(residual[bright_mask]))
-        bright_channel_var = float(np.mean(np.var(rgb_arr[bright_mask].astype(np.float32), axis=0)))
-        noise_var = round(max(res_var, bright_channel_var), 2)
+        noise_var = round(float(np.var(residual[bright_mask])), 2)
     else:
         noise_var = round(float(np.var(residual[noise_eval_mask])), 2)
 

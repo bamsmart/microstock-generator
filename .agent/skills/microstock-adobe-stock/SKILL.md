@@ -3,7 +3,7 @@ name: microstock-adobe-stock
 description: Commercial-grade Adobe Stock rules, GenAI category priority matrix (Tier S/A/C), anti-rejection isolated studio prompt engineering, anti-similar-content curation, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, curating upload batches, or optimizing titles/keywords for Adobe Stock.
 ---
 
-# Adobe Stock Commercial-Grade Microstock Skill (v3.2 — Zero-Rejection, Anti-Similar Content & Quantitative QC Pipeline)
+# Adobe Stock Commercial-Grade Microstock Skill (v3.3 — Ultimate Zero-Rejection Prompting, Anti-Similar Content & Quantitative QC Pipeline)
 
 Follow these strict commercial, technical, and legal standards for every Generative AI asset targeting **Adobe Stock** (plus Freepik, Vecteezy, and Dreamstime). Every asset is reviewed at **100%–300% zoom** under Adobe's Quality & Technical Standards.
 
@@ -58,34 +58,43 @@ Seluruh aturan di bawah ini **dijalankan secara otomatis oleh pipeline** (`Step 
 
 ## 5. Commercial-Grade Prompt Formulas (Always in English)
 
-### A. Edge-Safe Isolated Assets (`isolated`, Aspect Ratio `1:1`)
-**Subject Selection Rule (CRITICAL)**:
-- **CHOOSE**: Solid, **opaque**, medium-to-dark or rich-colored objects with crisp geometric/organic silhouettes (matte ceramics, leather, cast iron, wood, opaque fruit/bakery, hardcover books, kraft boxes, brass ornaments, matte 3D clay icons, compact succulents).
-- **AVOID**: Transparent/frosted **glass**, **ice cubes**, **condensation droplets**, **steam/smoke/mist**, **fur/hair/feathers**, **tassels/lace/mesh/strings**, **watercolor bleed**, **glitter/confetti/crumbs**, or **white-on-white** objects.
+### A. Edge-Safe Isolated Assets (`isolated`, Aspect Ratio `1:1` — Google Flow / Imagen 4 Ultimate Formula)
+**Subject Selection Rule (CRITICAL — Proven by Quantitative QC Telemetry)**:
+- **CHOOSE (High-Pass Winners — Laplacian `900–4000+`, WhiteBG `std < 3.0`)**: Solid, **opaque**, **richly colored / medium-to-dark saturated** objects with crisp tactile micro-textures and hard edges:
+  - Forest green / cognac leather, cobalt/navy/terracotta matte ceramics, hammered brass & brushed gold, walnut/oak wood, black cast iron, deep red/emerald fruits & pastries, kraft cardboard, compact succulents, bold jewel-tone matte 3D clay icons.
+- **STRICTLY AVOID (High-Reject Traps)**:
+  - Translucent / thin materials: **glass**, **plastic or plant-based film**, **cellophane**, **membrane**, **ice cubes**, **water droplets**, **steam/smoke/mist**.
+  - Fuzzy / complex holes: **fur/hair/feathers**, **tassels/lace/mesh/strings**, **watercolor bleed**, **glitter/confetti/crumbs**.
+  - Low-contrast / blurry smooth surfaces: **white/ivory/cream-on-white** objects, **pale pastels** (`pastel bunny sugar cookie`, `pastel Easter egg`), smooth icing, and pale white/blush petals that drop Laplacian `< 100` or force Google Flow to render a gray studio sweep (`std > 10`).
 
-**Mandatory Isolated Studio Recipe**:
-1. **Backdrop**: `isolated on a seamless pure white background (#FFFFFF), evenly lit background with zero gradient and zero vignette`
-2. **Subject Contrast**: `solid opaque subject with a well-defined silhouette and strong tonal contrast against the white`
-3. **Edge Separation Lighting**: `large softbox key light with a subtle rim light separating every edge from the background`
-4. **Sharp Optics**: `shot with a 100mm macro lens at f/11 for edge-to-edge sharp focus, no depth-of-field blur`
-5. **Framing & Margin**: `centered and fully in frame, full uncropped silhouette with about 12% clean margin on all sides` (NEVER touching borders)
-6. **Zero Shadows / Zero Noise**: `no drop shadows, no cast shadows, no floor reflection, clean noise-free surfaces with natural micro-texture, no grain, no blur, no floating particles, no loose fragments, no props, no text, no logos, no watermarks`
+**Mandatory Ultimate Isolated Formula (NEVER use `"softbox"` or `"studio sweep"` — they cause gray floor vignettes in Imagen 4)**:
+1. **Flat Digital Canvas**: `isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette`
+2. **High-Contrast Tactile Subject**: `richly colored solid opaque subject with crisp tactile micro-texture, sharp dark-edged silhouette, and high tonal contrast against #FFFFFF`
+3. **Shadowless High-Key Lighting**: `even shadowless high-key commercial lighting with clean edge separation, no studio sweep floor, no backdrop falloff`
+4. **Razor-Sharp Optics**: `shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus across every surface detail, zero depth-of-field blur`
+5. **Framing & Margin**: `centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides` (NEVER touching borders)
+6. **Zero Shadows / Zero Noise**: `no drop shadows, no cast shadows, no contact shadow, no floor reflection, clean noise-free surfaces with crisp fine detail, no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks`
 
 **Recommended Negative Prompt (Isolated)**:
-`shadow, cast shadow, drop shadow, gradient background, gray background, vignette, halo, fringe, soft edges, blur, depth of field, noise, grain, jpeg artifacts, cropped, cut off, out of frame, props, text, letters, logo, watermark, glass, transparency, smoke, steam, fur, hair strands, floating particles, reflection`
+`shadow, cast shadow, drop shadow, contact shadow, studio sweep, cyclorama floor, gradient background, gray background, off-white tint, vignette, halo, fringe, soft edges, blur, depth of field, pastel washout, noise, grain, jpeg artifacts, cropped, cut off, out of frame, props, text, letters, logo, watermark, glass, film, cellophane, transparency, smoke, steam, fur, hair strands, floating particles, reflection`
 
-### B. Full-Scene Commercial Assets (`scene`, Aspect Ratio `3:2`)
+### B. Full-Scene Commercial Assets (`scene`, Aspect Ratio `3:2` — Gemini Ultimate Formula)
 Must provide immediate **buyer utility** (hero banners, SaaS headers, presentations, ads, packaging):
 1. **Authentic Materials & Natural Light**: Tangible textures (`warm oak wood`, `matte travertine`, `raw linen`, `fresh ingredients`) lit by natural window daylight or golden hour.
-2. **Editorial Optics**: `shot on a 50mm prime lens, realistic editorial color grading, authentic surface micro-textures`.
+2. **Editorial Optics**: `shot on a 50mm prime lens, crisp focus on primary subject with realistic editorial color grading and authentic surface micro-textures`.
 3. **Deliberate Copy Space**: Explicitly reserve clean negative space (`generous clean negative copy space on the left/right/upper third for designer typography`).
-4. **Hard Exclusions**: `no people, no text, no logos, no watermarks`.
+4. **Hard Exclusions**: `no people, no hands, no text, no logos, no watermarks`.
 
 **Recommended Negative Prompt (Scene)**:
 `text, letters, logo, watermark, signature, people faces, hands, distorted anatomy, blur, noise, grain, jpeg artifacts, oversaturated, overprocessed, plastic look, cluttered composition, cropped subject`
 
 ### C. Banned Prompt Spam (Causes "AI Plastic" Rejections)
 Never include: `8k`, `4k`, `hd`, `photorealistic`, `hyperrealistic`, `unreal engine`, `octane render`, `masterpiece`, `award winning`, `ultra detailed`, `trending on artstation`, `midjourney`, `generative ai`, `hdr`.
+
+### D. 5-Second Self-Audit Before Generating (Tool-Separated Workflow)
+- **Tool Routing**: Use `prompts_scene_jpg_*.txt` (`3:2`) in **Gemini**, `prompts_isolated_png_*.txt` (`1:1`) in **Google Flow (Image)**, and `prompts_video_mov_*.txt` (`16:9`/`9:16`) in **Google Flow (Veo)**.
+- **Never use ad-hoc multi-object batch prompts** (e.g., *"buat 20 asset sejenis ini"*): generating 1 single hero object per prompt guarantees `WhiteBG mean >= 253`, `std < 3.0`, and `Laplacian >= 500`.
+- **Contrast Check (Isolated)**: Ask *"Does this object have dark/rich saturated color and crisp tactile detail against `#FFFFFF`?"* If it is pale pastel, white, smooth icing, or translucent film → **replace the color/material before generating**.
 
 ---
 
