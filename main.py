@@ -33,6 +33,7 @@ from src.pipeline.analytics import generate_portfolio_report
 from src.pipeline.cleaner import discover_reset_targets, execute_reset
 from src.pipeline.config import PROJECT_ROOT, load_config
 from src.pipeline.coordinator import PipelineCoordinator
+from src.pipeline.json_importer import import_json_batch
 from src.pipeline.llm_router import FreeTierLLMRouter
 from src.pipeline.logger import RunLogger
 from src.pipeline.metadata import MetadataEngine
@@ -741,6 +742,24 @@ def main():
         default=None,
         help="Validate a Step 1 prompts JSON file against SKILL v3.2 compliance rules"
     )
+    parser.add_argument(
+        "--import-json",
+        type=str,
+        default=None,
+        help="Import, sanitize (v3.3 anti-vignette), deduplicate against prompt_history.json, and export a custom Gemini JSON batch"
+    )
+    parser.add_argument(
+        "--batch-slug",
+        type=str,
+        default=None,
+        help="Optional folder/output slug when using --import-json (e.g. 'cny_2027')"
+    )
+    parser.add_argument(
+        "--theme",
+        type=str,
+        default=None,
+        help="Optional human-readable batch theme when using --import-json (e.g. 'Chinese New Year 2027')"
+    )
 
     # Input & Output Directory Options (Step 4)
     parser.add_argument(
@@ -878,6 +897,33 @@ def main():
         config.staggered_max_files_per_day = max(1, int(args.max_per_day))
     if args.staggered:
         config.staggered_upload_enabled = True
+
+    if args.import_json:
+        prompts_dir = config.prompts_dir or (PROJECT_ROOT / "output" / "prompts")
+        res = import_json_batch(
+            json_path=Path(args.import_json),
+            prompts_dir=prompts_dir,
+            batch_slug=args.batch_slug,
+            theme=args.theme,
+            dry_run=args.dry_run,
+        )
+        print_banner()
+        mode_tag = " [DRY RUN]" if res["dry_run"] else ""
+        print(f"📥 JSON Batch Import{mode_tag}: {args.import_json}")
+        print(f" • Theme / Slug      : {res['theme']} ({res['batch_slug']})")
+        print(f" • Approved          : {len(res['approved'])} | Skipped (Duplicate): {len(res['skipped'])}")
+        vrep = res["validation_report"]
+        print(f" • Prompt Validation : {vrep['valid']}/{vrep['total']} valid | Flagged: {vrep['flagged_count']}")
+        print(f" • History Total     : {res['history_total']} entries (120-day rolling memory)")
+        if res["sanitization_notes"]:
+            print(f" • Auto-Sanitized    : {len(res['sanitization_notes'])} asset(s) upgraded to v3.3 compliance")
+        for skip in res["skipped"]:
+            print(f"   ⏭️ Skipped {skip['filename']}: {skip['reason']}")
+        for item in vrep["issues"]:
+            print(f"   ⚠️ [{item['asset_type'].upper()}] {item['subject']}: {', '.join(item['issues'])}")
+        for label, fpath in res["output_files"].items():
+            print(f"   ✅ {label:12s} -> {fpath}")
+        return
 
     if args.validate_prompts:
         import json

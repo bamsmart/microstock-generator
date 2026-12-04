@@ -13,6 +13,7 @@ Outputs copy-paste ready prompt packs (.txt and .json) with Negative Prompts and
 """
 
 import json
+import re
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .compliance import FORBIDDEN_KEYWORDS, lint_commercial_prompt, lint_video_prompt, sanitize_filename
+from .json_importer import _upgrade_isolated_prompt
 from .global_events import EventHistory, daily_trend_regions, select_daily_global_events
 from .llm_router import FreeTierLLMRouter, build_ssl_context
 from .prompt_history import PromptHistory
@@ -101,8 +103,11 @@ SEASONAL_DEMAND_CALENDAR: Dict[int, List[Dict[str, str]]] = {
 
 
 def _clean_prompt_forbidden(prompt: str, asset_type: str = "scene") -> str:
-    """Enforce Adobe Stock commercial-grade prompt compliance (strip banned IP/buzzwords + ensure guardrails)."""
-    cleaned, _ = lint_commercial_prompt(prompt, asset_type=asset_type)
+    """Enforce Adobe Stock commercial-grade prompt compliance (strip banned IP/buzzwords + upgrade isolated v3.3)."""
+    working = prompt
+    if asset_type == "isolated":
+        working, _ = _upgrade_isolated_prompt(working)
+    cleaned, _ = lint_commercial_prompt(working, asset_type=asset_type)
     return cleaned
 
 
@@ -144,8 +149,42 @@ def get_upcoming_seasonal_themes(
     return window_label, themes
 
 
+_TREND_NOISE_PAT = re.compile(
+    r"\b(?:vs\.?|versus|nba|nfl|nhl|mlb|ufc|fifa|uefa|premier league|champions league|"
+    r"hockey|basketball|football|soccer|baseball|tennis|cricket|playoffs|standings|score|highlights|"
+    r"canadiens|celtics|hornets|lakers|yankees|dodgers|bruins|maple leafs|lightning|rangers|"
+    r"weather|temp[eé]rature|forecast|earthquake|tsunami|hurricane|tornado|flood|wildfire|"
+    r"election|senate|congress|parliament|president|minister|arrest|murder|shooting|lawsuit|lottery|horoscope|"
+    r"episode|trailer|cast|box office|concert|tour dates|ce soir|tonight|yesterday)\b",
+    re.IGNORECASE,
+)
+
+# Official Adobe Stock 2026/2027 High-Demand Creative Trends married with proven Winning PNG DNA
+ADOBE_HIGH_DEMAND_TRENDS_LINE = (
+    "ADOBE STOCK HIGH-DEMAND CREATIVE TRENDS (2026/2027) x WINNING ISOLATED PNG DNA: "
+    "(1) 'All the Feels' — rich tactile craftsmanship (grained espresso leather, embossed antique gold/brass filigree, "
+    "carved walnut/mahogany, hammered copper, deep crimson/navy/emerald glazed ceramic); "
+    "(2) 'Local Flavor' — authentic cultural/regional heritage objects executed at luxury studio standard; "
+    "(3) 'AI Craftsmanship' — ornate, high-utility hero design props (for posters, packaging, invitations, book covers) "
+    "that are visually UNIQUE against Adobe Stock's global catalog (NEVER plain generic minimalist cubes, blocks, or pale pastels)."
+)
+
+
+def is_commercial_trend_signal(topic: str) -> bool:
+    """Filter out sports scores, weather, crime, politics, and non-commercial news noise from RSS trends."""
+    t = (topic or "").strip()
+    if len(t) < 3 or len(t) > 60:
+        return False
+    low = t.lower()
+    if any(f in low for f in FORBIDDEN_KEYWORDS):
+        return False
+    if _TREND_NOISE_PAT.search(low):
+        return False
+    return True
+
+
 def fetch_google_trends_rss(geo: str = "US", max_items: int = 12, timeout: int = 8) -> List[str]:
-    """Fetch live trending search topics from Google Trends RSS (100% free, no API key)."""
+    """Fetch live trending search topics from Google Trends RSS, filtered for commercial-safe stock signals."""
     url = f"https://trends.google.com/trending/rss?geo={geo}"
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "MicrostockGenerator/2.0"})
@@ -156,7 +195,7 @@ def fetch_google_trends_rss(geo: str = "US", max_items: int = 12, timeout: int =
         for item in root.findall(".//item/title"):
             if item.text and item.text.strip():
                 t = item.text.strip()
-                if not any(f in t.lower() for f in FORBIDDEN_KEYWORDS):
+                if is_commercial_trend_signal(t):
                     titles.append(t)
             if len(titles) >= max_items:
                 break
@@ -261,7 +300,8 @@ class HighDemandResearcher:
         else:
             log_callback("   ℹ️ Live RSS unavailable/offline — using H-90..H-120 seasonal + daily evergreen signals.")
 
-        n_scene = count // 2
+        # Prioritize high-converting Isolated PNGs (~67% isolated / ~33% scene) aligned with proven sales
+        n_scene = max(1, count // 3) if count >= 3 else (count // 2)
         n_isolated = count - n_scene
 
         scene_prompts: List[Dict[str, str]] = []
@@ -289,9 +329,11 @@ class HighDemandResearcher:
                 "and authentic surface micro-textures instead.\n"
                 "5. FOR 'scene' PROMPTS (3:2): Specify natural editorial lighting, 50mm prime lens, authentic textures, clear commercial "
                 "buyer utility, and generous clean negative copy space (left/right/upper third) for designer headlines.\n"
-                "6. FOR 'isolated' PROMPTS (1:1 — CRITICAL QUALITY GUARDRAILS FOR GOOGLE FLOW / IMAGEN 4 TO PASS QUANTITATIVE QC):\n"
-                "   - Subject MUST be solid, OPAQUE, RICHLY COLORED (medium-to-dark saturated tones: forest green, cobalt navy, terracotta, "
-                "walnut wood, hammered brass, cast iron, deep berry/citrus, matte jewel-tone 3D clay icons) with crisp tactile micro-texture.\n"
+                "6. FOR 'isolated' PROMPTS (1:1 — CRITICAL QUALITY & HIGH-CONVERTING PNG GUARDRAILS FOR GOOGLE FLOW / IMAGEN 4):\n"
+                f"   - {ADOBE_HIGH_DEMAND_TRENDS_LINE}\n"
+                "   - Subject MUST be a visually UNIQUE, solid, OPAQUE, RICHLY COLORED hero prop (deep dark/jewel tones: espresso leather, "
+                "midnight navy, forest green, burgundy/crimson lacquer, antique brushed gold/brass, carved walnut wood, embossed ceramic) "
+                "with ornate tactile micro-texture and high commercial utility. NEVER generate plain generic cubes, simple geometric blocks, or pale pastels.\n"
                 "   - STRICTLY FORBIDDEN for isolated subjects: transparent/frosted glass, plastic/plant-based film, cellophane, membrane, "
                 "ice cubes, water droplets/condensation, steam, smoke, mist, fur, hair, feathers, tassels, lace, mesh, thin strings, "
                 "watercolor bleed, glitter, confetti, white/cream/ivory objects, OR pale pastel/smooth sugar-cookie subjects (they cause low Laplacian blur & gray studio vignettes).\n"
@@ -326,7 +368,10 @@ class HighDemandResearcher:
                 f"{niche_line}"
                 f"{avoid_line}"
                 f"Generate exactly {n_scene} 'scene' prompts (3:2) and {n_isolated} 'isolated' prompts (1:1). "
-                "Every single prompt must cover a distinct, specific, never-repeated commercial subject."
+                "COHESIVE SET STRATEGY (FOR HIGHER MULTI-ASSET SALES & ZERO SIMILAR CONTENT): "
+                "Design the isolated PNGs as cohesive dark-luxury/craft hero props across COMPLETELY DIFFERENT physical objects "
+                "(e.g. an embossed leather book, an ornate brass key, a carved mahogany compass box, a wax-sealed scroll) "
+                "so one designer can license multiple PNGs together without any two sharing the same silhouette or subject."
             )
 
             data, provider_used = self.llm.generate_json_text(
@@ -1366,8 +1411,10 @@ class HighDemandResearcher:
                     "2. ZERO BUZZWORDS/TEXT: Never use '8k', '4k', 'hd', 'photorealistic', 'hyperrealistic', "
                     "'unreal engine', 'octane render', 'masterpiece', 'award winning'. Always include 'no text, no logos, no watermarks'.\n"
                     "3. SCENE (3:2): Authentic materials, natural daylight, 50mm lens, generous clean copy space.\n"
-                    "4. ISOLATED (1:1 — GOOGLE FLOW / IMAGEN 4): Solid OPAQUE RICHLY COLORED high-contrast object with crisp tactile micro-texture ONLY "
-                    "(NO glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel/smooth sugar cookies); "
+                    "4. ISOLATED (1:1 — GOOGLE FLOW / IMAGEN 4 — HIGH-CONVERTING UNIQUE HERO PNG): "
+                    f"{ADOBE_HIGH_DEMAND_TRENDS_LINE} "
+                    "Solid OPAQUE DARK/JEWEL-TONE richly colored hero object with ornate tactile micro-texture ONLY "
+                    "(NO plain generic cubes/blocks, NO glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel/smooth sugar cookies); "
                     "flat pure solid '#FFFFFF' digital white canvas, zero gradient/gray tint/vignette, even shadowless high-key lighting (NEVER 'softbox' or 'studio sweep'), "
                     "100mm macro f/11 razor-sharp edge-to-edge focus, centered with 12% margin, no drop/cast/contact shadows.\n"
                     "5. VIDEO (Google Flow / Veo): Smooth steady camera (locked tripod, ultra-slow dolly, gentle pan, steady aerial), "
@@ -1398,7 +1445,9 @@ class HighDemandResearcher:
                     f"{avoid_line}"
                     f"Generate EXACTLY {per_type_count} 'scene' prompts, {per_type_count} 'isolated' prompts, "
                     f"and {per_type_count} 'video' prompts — ALL strictly tailored to '{ev_name}', "
-                    "each with a distinct angle, object, or motion."
+                    "each with a distinct angle, object, or motion. "
+                    "For the isolated PNGs, build a COHESIVE SET across COMPLETELY DIFFERENT physical hero objects "
+                    "(matching luxury craft quality & rich dark/jewel-tone contrast, never repeating the same object silhouette)."
                 )
 
                 data, p_used = self.llm.generate_json_text(
@@ -1527,20 +1576,22 @@ class HighDemandResearcher:
                             session_entries.append(history.make_entry(subject, ev_name, raw_prompt, f"video:{vcat}"))
 
             # Top up / offline-generate remaining slots cleanly from this event's 3-3-3 blueprints
-            # 1) Scene slots
+            # 1) Scene slots (strictly prefer non-duplicate history entries first)
             scene_seeds = list(ev.get("scene_seeds", []))
-            for s_idx in range(per_type_count * 3):
-                if len(ev_scene) >= per_type_count:
+            for allow_fallback_repeat in (False, True):
+                if len(ev_scene) >= per_type_count or not scene_seeds:
                     break
-                if not scene_seeds:
-                    break
-                seed_subj = scene_seeds[s_idx % len(scene_seeds)]
-                v_code, v_text = SCENE_VARIANTS[(s_idx + rotation_seed) % len(SCENE_VARIANTS)]
-                raw_p = build_offline_scene_prompt(seed_subj, v_text)
-                v_key = f"ev:{ev['event_id']}:scene:{s_idx % len(scene_seeds)}:{v_code}"
-                if s_idx < len(scene_seeds) or not history.is_duplicate(
-                    seed_subj, ev_name, raw_p, "scene", variant_key=v_key, extra_pool=session_entries
-                ):
+                for s_idx in range(per_type_count * 3):
+                    if len(ev_scene) >= per_type_count:
+                        break
+                    seed_subj = scene_seeds[s_idx % len(scene_seeds)]
+                    v_code, v_text = SCENE_VARIANTS[(s_idx + rotation_seed) % len(SCENE_VARIANTS)]
+                    raw_p = build_offline_scene_prompt(seed_subj, v_text)
+                    v_key = f"ev:{ev['event_id']}:scene:{s_idx % len(scene_seeds)}:{v_code}"
+                    if not allow_fallback_repeat and history.is_duplicate(
+                        seed_subj, ev_name, raw_p, "scene", variant_key=v_key, extra_pool=session_entries
+                    ):
+                        continue
                     if any(x["subject"] == seed_subj and v_text in x["prompt"] for x in ev_scene):
                         continue
                     slot_n = len(ev_scene) + 1
@@ -1560,20 +1611,22 @@ class HighDemandResearcher:
                     })
                     session_entries.append(history.make_entry(seed_subj, ev_name, raw_p, "scene", variant_key=v_key))
 
-            # 2) Isolated slots (strictly opaque & edge-safe)
+            # 2) Isolated slots (strictly opaque, edge-safe, and non-duplicate first)
             iso_seeds = list(ev.get("isolated_seeds", []))
-            for i_idx in range(per_type_count * 3):
-                if len(ev_isolated) >= per_type_count:
+            for allow_fallback_repeat in (False, True):
+                if len(ev_isolated) >= per_type_count or not iso_seeds:
                     break
-                if not iso_seeds:
-                    break
-                seed_subj = iso_seeds[i_idx % len(iso_seeds)]
-                v_code, v_text = ISOLATED_VARIANTS[(i_idx + rotation_seed) % len(ISOLATED_VARIANTS)]
-                raw_p = build_offline_isolated_prompt(seed_subj, v_text)
-                v_key = f"ev:{ev['event_id']}:iso:{i_idx % len(iso_seeds)}:{v_code}"
-                if i_idx < len(iso_seeds) or not history.is_duplicate(
-                    seed_subj, ev_name, raw_p, "isolated", variant_key=v_key, extra_pool=session_entries
-                ):
+                for i_idx in range(per_type_count * 3):
+                    if len(ev_isolated) >= per_type_count:
+                        break
+                    seed_subj = iso_seeds[i_idx % len(iso_seeds)]
+                    v_code, v_text = ISOLATED_VARIANTS[(i_idx + rotation_seed) % len(ISOLATED_VARIANTS)]
+                    raw_p = build_offline_isolated_prompt(seed_subj, v_text)
+                    v_key = f"ev:{ev['event_id']}:iso:{i_idx % len(iso_seeds)}:{v_code}"
+                    if not allow_fallback_repeat and history.is_duplicate(
+                        seed_subj, ev_name, raw_p, "isolated", variant_key=v_key, extra_pool=session_entries
+                    ):
+                        continue
                     if any(x["subject"] == seed_subj and v_text in x["prompt"] for x in ev_isolated):
                         continue
                     slot_n = len(ev_isolated) + 1

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Step 2 (1-Click): Process Raw Images + Google Flow Videos & Metadata (v3.2)
+# Step 2 (1-Click): Process Raw Images + Google Flow Videos & Metadata (v3.3)
 # Run after dropping raw images (.png/.jpg) and/or Flow videos (.mp4/.mov) into <batch>/raw/:
 # - Images: pHash (<=6 local / <=9 global) -> Quantitative QC -> ORB Clustering (max 3/concept)
-#           -> Vision QC & SEO -> Pre-Upscale USM + Smart Upscayl 4x -> White Matte Flatten + PyMatting PNG / sRGB JPEG -> XMP/CSV
+#           -> Vision QC & SEO -> Pre-Upscale USM + Smart Upscayl 4x
+#           -> White Matte Flatten + Enclosed-Window Punch + Edge Smoothing + PyMatting PNG / sRGB JPEG -> XMP/CSV
 # - Videos: 5-60s & 1080p/4K check -> 3-frame t=5.0s Vision QC -> FFmpeg -an Apple ProRes 422 HQ .mov (default) or H.264 .mp4 -> CSV
 # - Generates Dark-Canvas QA Contact Sheet(s) & .txt run log
 # ==============================================================================

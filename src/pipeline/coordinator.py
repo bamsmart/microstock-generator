@@ -866,6 +866,7 @@ class PipelineCoordinator:
         metadata_by_stem: Dict[str, Dict[str, Any]] = {}
         cached_meta = stage_cache.setdefault("meta_by_stem", {})
         qa_passed_images: List[Path] = []
+        pre_prompt_entries = self._load_prompt_entries_for_folder(folder)
 
         if self.config.enable_ai_qa or self.config.enable_vision_metadata:
             self.log(f"\n[2/5] Free-Tier Vision QC & SEO Metadata ({len(kept_images)} images)...")
@@ -889,11 +890,32 @@ class PipelineCoordinator:
                     self.log(f"  ♻️  Reusing cached QC+SEO [{idx}/{len(kept_images)}]: {img_path.name} ✅")
                 else:
                     self.log(f"  🔎 [{idx}/{len(kept_images)}] Inspecting '{img_path.name}' ({img_type.upper()})...")
+                    effective_hint = prompt_hint or folder.name
+                    if pre_prompt_entries:
+                        pre_match = match_prompt_filename_stem(
+                            title="",
+                            keywords=[],
+                            orig_stem=img_path.stem,
+                            folder_name=folder.name,
+                            asset_type=img_type,
+                            prompt_entries=pre_prompt_entries,
+                        )
+                        if pre_match is not None:
+                            _, matched_entry, _ = pre_match
+                            if isinstance(matched_entry, dict):
+                                parts = [
+                                    str(matched_entry.get("theme", "")).strip(),
+                                    str(matched_entry.get("subject", "")).strip(),
+                                    str(matched_entry.get("buyer", "")).strip(),
+                                ]
+                                enriched = " | ".join(p for p in parts if p)
+                                if enriched:
+                                    effective_hint = enriched
                     try:
                         meta_res = self.qa_auditor.audit_and_generate_metadata(
                             img_path,
                             asset_type=img_type,
-                            prompt_hint=prompt_hint or folder.name,
+                            prompt_hint=effective_hint,
                             quant_metrics=quant_results_by_stem.get(img_path.stem),
                             log_callback=self.log,
                         )
@@ -1212,6 +1234,29 @@ class PipelineCoordinator:
                 keywords = meta.get("keywords", [])
                 category_id = meta.get("category_id", 8)
 
+                # Keyword Cannibalization Audit + Auto-Diversification (before embedding & CSV)
+                kw_match = portfolio_index.find_keyword_overlap(
+                    keywords,
+                    threshold=float(getattr(self.config, "max_keyword_overlap_ratio", 0.65)),
+                    exclude_filename=final_path.name,
+                )
+                if kw_match is not None:
+                    prev_entry, ratio = kw_match
+                    prev_kws = {str(k).strip().lower() for k in (prev_entry.get("keywords") or []) if str(k).strip()}
+                    unique_first = [k for k in keywords if k.strip().lower() not in prev_kws]
+                    shared_tail = [k for k in keywords if k.strip().lower() in prev_kws]
+                    if len(unique_first) >= 8:
+                        # Prioritize unique keywords in top-10 slots and trim excessive shared tail
+                        keep_shared_cap = max(8, self.config.min_keywords - len(unique_first))
+                        keywords = (unique_first + shared_tail[:keep_shared_cap])[: self.config.max_keywords]
+                        self.log(
+                            f"     🔀 Auto-diversified keywords ({int(ratio * 100)}% overlap with '{prev_entry.get('filename')}') -> {len(unique_first)} unique tags promoted to top slots."
+                        )
+                    else:
+                        val_res["warnings"].append(
+                            f"High keyword overlap ({int(ratio * 100)}%) with '{prev_entry.get('batch')}/{prev_entry.get('filename')}' — diversify SEO keywords."
+                        )
+
                 if embed_enabled and title and final_path.exists():
                     embedded, method = MetadataEngine.embed_metadata(
                         final_path, title=title, keywords=keywords, log_callback=self.log
@@ -1223,18 +1268,6 @@ class PipelineCoordinator:
                     self.log(f"  ⏭️  Skipping missing result asset (removed before metadata save): {final_path.name}")
                     manifest.mark_raw_removed(raw_hashes.get(orig_stem, ""), orig_stem, final_path.name)
                     continue
-
-                # Keyword Cannibalization Audit
-                kw_match = portfolio_index.find_keyword_overlap(
-                    keywords,
-                    threshold=float(getattr(self.config, "max_keyword_overlap_ratio", 0.65)),
-                    exclude_filename=final_path.name,
-                )
-                if kw_match is not None:
-                    prev_entry, ratio = kw_match
-                    val_res["warnings"].append(
-                        f"High keyword overlap ({int(ratio * 100)}%) with '{prev_entry.get('batch')}/{prev_entry.get('filename')}' — diversify SEO keywords."
-                    )
 
                 # Optional OpenCLIP Semantic Audit (cross-angle dup + top-10 keyword alignment)
                 clip_vec: Optional[List[float]] = None

@@ -46,17 +46,34 @@ def downsample_to_target_mp(img: Image.Image, target_max_mp: float) -> Tuple[Ima
     return img.resize((new_w, new_h), Image.Resampling.LANCZOS), True
 
 
-def flatten_white_matte_background(rgb: np.ndarray, threshold: int = 250) -> np.ndarray:
+def flatten_white_matte_background(rgb: np.ndarray, threshold: int = 244) -> np.ndarray:
     """
-    Automatic White Matte Correction (T2.2):
-    Flatten pixels where R, G, and B are all > threshold (default 250) to pure #FFFFFF
-    before segmentation and PyMatting to remove subtle studio gradients.
+    Automatic White Matte Correction (T2.2 — Border-Connected Safe):
+    Flatten border-connected exterior pixels where R, G, and B are all > threshold
+    (default 244) to pure #FFFFFF before segmentation and PyMatting, removing subtle
+    studio gradients while preserving bright specular highlights inside the subject.
     """
     if rgb.size == 0:
         return rgb
     out = rgb.copy()
-    mask = (out[:, :, 0] > threshold) & (out[:, :, 1] > threshold) & (out[:, :, 2] > threshold)
-    out[mask] = [255, 255, 255]
+    near_white = (
+        (out[:, :, 0] > threshold)
+        & (out[:, :, 1] > threshold)
+        & (out[:, :, 2] > threshold)
+    ).astype(np.uint8)
+    if not np.any(near_white):
+        return out
+    num_labels, labels = cv2.connectedComponents(near_white, connectivity=4)
+    if num_labels <= 1:
+        return out
+    border_labels = set(np.unique(labels[0, :]).tolist())
+    border_labels.update(np.unique(labels[-1, :]).tolist())
+    border_labels.update(np.unique(labels[:, 0]).tolist())
+    border_labels.update(np.unique(labels[:, -1]).tolist())
+    border_labels.discard(0)
+    if border_labels:
+        ext_mask = np.isin(labels, list(border_labels))
+        out[ext_mask] = [255, 255, 255]
     return out
 
 
@@ -690,8 +707,11 @@ class PostProcessor:
                     raw_rgb=raw_rgb,
                 )
 
-                # Stage 5b: Subtle 1-2px Anti-Aliased Boundary Smoothing (eliminates hard stair-stepping)
-                alpha = refine_alpha_boundary(alpha, feather_radius=0.75)
+                # Stage 5b: Subtle Anti-Aliased Boundary Smoothing (respects config.feather_radius)
+                alpha = refine_alpha_boundary(
+                    alpha,
+                    feather_radius=float(getattr(self.config, "feather_radius", 0.5)),
+                )
 
                 # Stage 6: Studio-Grade White Matte Removal & Deep-Core Anti-Halo Decontamination
                 if self.config.color_decontaminate:

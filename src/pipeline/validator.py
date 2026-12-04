@@ -228,29 +228,51 @@ class TechnicalValidator:
                         results["warnings"].append(f"Image may be too blurry (Sharpness: {laplacian_var:.1f}).")
 
                     iqa = compute_scientific_iqa(rgb_arr, gray)
+                    reject_critical = bool(
+                        getattr(self.config, "enable_quantitative_qc", True)
+                        and getattr(self.config, "quant_reject_on_critical", True)
+                    )
                     if iqa["blur_effect"] is not None:
                         results["stats"]["blur_effect"] = iqa["blur_effect"]
                         max_blur = float(getattr(self.config, "max_blur_effect", 0.45))
                         if iqa["blur_effect"] > max_blur:
-                            results["warnings"].append(
-                                f"Elevated perceptual blur (blur_effect={iqa['blur_effect']:.2f} > {max_blur:.2f})."
+                            msg = (
+                                f"blur_rejected: elevated perceptual blur "
+                                f"(blur_effect={iqa['blur_effect']:.2f} > {max_blur:.2f})."
                             )
+                            if reject_critical:
+                                results["errors"].append(msg)
+                            else:
+                                results["warnings"].append(msg)
                     if iqa["noise_sigma"] is not None:
                         results["stats"]["noise_sigma"] = iqa["noise_sigma"]
                         max_sigma = float(getattr(self.config, "max_noise_sigma", 12.0))
                         if iqa["noise_sigma"] > max_sigma:
-                            results["warnings"].append(
-                                f"Elevated color/grain noise (noise_sigma={iqa['noise_sigma']:.1f} > {max_sigma:.1f})."
+                            msg = (
+                                f"noise_rejected: elevated color/grain noise "
+                                f"(noise_sigma={iqa['noise_sigma']:.1f} > {max_sigma:.1f})."
                             )
+                            if reject_critical:
+                                results["errors"].append(msg)
+                            else:
+                                results["warnings"].append(msg)
 
                 if asset_type == "isolated" and img.mode == "RGBA":
                     halo_score = detect_isolated_halo_score(np_img)
                     results["stats"]["halo_score"] = halo_score
-                    max_halo = float(getattr(self.config, "max_halo_score", 0.28))
+                    max_halo = float(getattr(self.config, "max_halo_score", 0.25))
                     if halo_score > max_halo:
-                        results["warnings"].append(
-                            f"Possible white edge halo detected on cutout boundary (halo_score={halo_score:.2f} > {max_halo:.2f})."
+                        msg = (
+                            f"halo_rejected: white edge halo detected on cutout boundary "
+                            f"(halo_score={halo_score:.2f} > {max_halo:.2f})."
                         )
+                        if (
+                            getattr(self.config, "enable_quantitative_qc", True)
+                            and getattr(self.config, "quant_reject_on_critical", True)
+                        ):
+                            results["errors"].append(msg)
+                        else:
+                            results["warnings"].append(msg)
 
                     halo_outer = detect_outer_contour_halo_intensity(np_img, ring_px=3)
                     results["stats"]["halo_outer_intensity"] = halo_outer

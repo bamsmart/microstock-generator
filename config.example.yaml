@@ -46,11 +46,11 @@ segmentation:
   bg_model: "birefnet-general-lite"
   fallback_bg_model: "isnet-general-use"
   flatten_white_matte: true
-  white_matte_threshold: 250
+  white_matte_threshold: 244
   alpha_low_cut: 40
   alpha_high_snap: 200
   guided_filter_radius: 3
-  feather_radius: 0.8
+  feather_radius: 0.5
   cleanup_stray_pixels: true
   stray_pixel_min_area: 50
   color_decontaminate: true
@@ -69,7 +69,7 @@ validation:
   dedup_phash_threshold: 6
   max_blur_effect: 0.45
   max_noise_sigma: 12.0
-  max_halo_score: 0.28
+  max_halo_score: 0.25
   generate_qa_contact_sheet: true
   portfolio_dedup_enabled: true
   portfolio_dedup_threshold: 9
@@ -87,7 +87,7 @@ validation:
   orb_ratio_test: 0.75
   orb_min_match_ratio: 0.18
   min_batch_concepts: 4
-  enforce_batch_diversity: false
+  enforce_batch_diversity: true
 
 semantic_audit:
   enabled: true
@@ -97,7 +97,7 @@ semantic_audit:
   min_keyword_relevance: 0.16
 
 metadata:
-  gemini_text_model: "gemini-3.8-flash"
+  gemini_text_model: "gemini-3.5-flash-lite"
   max_title_chars: 70
   min_keywords: 25
   max_keywords: 50
@@ -108,7 +108,7 @@ metadata:
 free_tier:
   groq_model: "openai/gpt-oss-120b"
   groq_vision_model: "qwen/qwen3.8-27b"
-  gemini_fallback_models: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+  gemini_fallback_models: ["gemini-3.5-flash"]
   nvidia_text_model: "qwen/qwen3.8-27b"
   nvidia_vision_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
   github_text_model: "openai/gpt-4o-mini"
@@ -138,7 +138,7 @@ upload:
   sftp_host: "sftp.contributor.adobestock.com"
   sftp_port: 22
   max_retries: 3
-  staggered_enabled: false
+  staggered_enabled: true
   staggered_max_files_per_day: 5
   staggered_interval_hours: 24
 

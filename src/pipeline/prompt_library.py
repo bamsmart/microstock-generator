@@ -98,7 +98,7 @@ _WHITE_SUBJECT_PAT = re.compile(
 )
 
 _COMMERCIAL_HUMAN_PATS = (
-    (re.compile(r"\b(?<!-)hand(?!-?painted|-?crafted|-?made|-?woven|-?carved|-?thrown|-?dyed|-?stitched|-?knit|s-free|le|les|bag|bags)\b", re.I), "human hands/release risk"),
+    (re.compile(r"\b(?<!-)hand(?!-?painted|-?crafted|-?made|-?woven|-?carved|-?thrown|-?dyed|-?stitched|-?knit|-?forged|-?hammered|-?embossed|-?tooled|-?glazed|-?blown|-?beaten|s-free|le|les|bag|bags)\b", re.I), "human hands/release risk"),
     (re.compile(r"\bhands\b(?!-free)", re.I), "human hands/release risk"),
     (re.compile(r"\b(?:fingers|person|people|volunteer|volunteers|practitioner|skier|crowd|portrait of|team of professionals|human face|faces)\b", re.I), "human/anatomy/release risk"),
 )
@@ -124,7 +124,7 @@ def assess_commercial_ai_risk(prompt: str, subject: str = "", asset_type: str = 
       - Low-contrast white-on-white subjects (when asset_type == 'isolated')
     Negated clauses like 'no text, no people, no hands' are stripped before checking.
     """
-    raw_combined = f"{subject} {prompt}".strip()
+    raw_combined = re.sub(r"[\u2010-\u2015\u2212]", "-", f"{subject} {prompt}".strip())
     cleaned = re.sub(r"\b(?:no|without|zero)\s+[a-z\- ]{0,30}?(?=,|\.|$)", " ", raw_combined.lower())
     hits: List[str] = []
     for pat, reason in _COMMERCIAL_HUMAN_PATS:

@@ -47,11 +47,11 @@ segmentation:
   bg_model: "birefnet-general-lite"   # Fast SOTA BiRefNet-Lite (224MB, zero OOM on CPU)
   fallback_bg_model: "isnet-general-use"
   flatten_white_matte: true           # Flatten near-white studio pixels (>250) to #FFFFFF before PyMatting
-  white_matte_threshold: 250
+  white_matte_threshold: 244
   alpha_low_cut: 40                   # Kill faint shadows/haze (<= 40 -> 0)
   alpha_high_snap: 200                # Ensure 100% solid interior (>= 200 -> 255)
   guided_filter_radius: 3             # Edge-aware alpha alignment to 4K RGB
-  feather_radius: 0.8                 # Subtle edge smoothing
+  feather_radius: 0.5                 # Crisp hard-edge smoothing (anti-halo for craft PNGs)
   cleanup_stray_pixels: true          # Remove tiny floating debris/islands
   stray_pixel_min_area: 50            # Minimum contour area to keep (pixels)
   color_decontaminate: true           # Nearest-foreground RGB extrapolation (anti-halo)
@@ -70,7 +70,7 @@ validation:
   dedup_phash_threshold: 6           # Hamming distance threshold for duplicate rejection
   max_blur_effect: 0.45              # skimage.measure.blur_effect threshold (0=sharp, 1=blurry)
   max_noise_sigma: 12.0              # skimage.restoration.estimate_sigma threshold
-  max_halo_score: 0.28               # Isolated PNG bright/white fringe detector threshold
+  max_halo_score: 0.25               # Isolated PNG bright/white fringe detector hard-reject threshold
   generate_qa_contact_sheet: true    # Save dark-background qa_contact_sheet.jpg outside result/
   portfolio_dedup_enabled: true      # Cross-batch pHash protection (.portfolio_index.json)
   portfolio_dedup_threshold: 9       # Hamming distance <= 9 (< 10) blocked as cross-batch duplicate
@@ -88,7 +88,7 @@ validation:
   orb_ratio_test: 0.75
   orb_min_match_ratio: 0.18
   min_batch_concepts: 4              # Recommend >= 4 distinct visual concepts per batch
-  enforce_batch_diversity: false     # Set true to block batches with < min_batch_concepts clusters
+  enforce_batch_diversity: true      # Block batches with < min_batch_concepts clusters (anti-Similar Content)
 
 semantic_audit:
   enabled: true                      # Fase 4: OpenCLIP cross-angle dedup & keyword alignment (auto-skips if offline)
@@ -98,7 +98,7 @@ semantic_audit:
   min_keyword_relevance: 0.16        # Minimum CLIP score for top-10 Adobe Stock keywords
 
 metadata:
-  gemini_text_model: "gemini-3.8-flash"
+  gemini_text_model: "gemini-3.5-flash-lite"
   max_title_chars: 70                # Adobe Stock max title characters
   min_keywords: 25
   max_keywords: 50                   # Adobe Stock max keywords
@@ -109,7 +109,7 @@ metadata:
 free_tier:
   groq_model: "openai/gpt-oss-120b"
   groq_vision_model: "qwen/qwen3.8-27b"
-  gemini_fallback_models: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+  gemini_fallback_models: ["gemini-3.5-flash"]
   nvidia_text_model: "qwen/qwen3.8-27b"
   nvidia_vision_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
   github_text_model: "openai/gpt-4o-mini"
@@ -139,7 +139,7 @@ upload:
   sftp_host: "sftp.contributor.adobestock.com"
   sftp_port: 22
   max_retries: 3
-  staggered_enabled: false           # Split SFTP uploads into daily sub-batches (or use --staggered)
+  staggered_enabled: true            # Split SFTP uploads into daily sub-batches (anti-Similar Content)
   staggered_max_files_per_day: 5
   staggered_interval_hours: 24
 

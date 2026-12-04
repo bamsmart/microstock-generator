@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .logger import redact_secrets
 
-DEFAULT_GEMINI_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+DEFAULT_GEMINI_FALLBACK_MODELS = ["gemini-3.5-flash"]
 
 
 def build_ssl_context() -> ssl.SSLContext:
@@ -88,7 +88,7 @@ class FreeTierLLMRouter:
 
     def __init__(
         self,
-        gemini_model: str = "gemini-3.8-flash",
+        gemini_model: str = "gemini-3.5-flash-lite",
         gemini_fallback_models: Optional[List[str]] = None,
         groq_model: str = "openai/gpt-oss-120b",
         groq_vision_model: str = "qwen/qwen3.8-27b",
@@ -186,10 +186,10 @@ class FreeTierLLMRouter:
 
     def available_text_providers(self) -> List[str]:
         providers: List[str] = []
-        if self.groq_key and self._is_provider_available("groq"):
-            providers.append("groq")
         if self.gemini_key and self._is_provider_available("gemini"):
             providers.append("gemini")
+        if self.groq_key and self._is_provider_available("groq"):
+            providers.append("groq")
         if self.nvidia_key and self._is_provider_available("nvidia"):
             providers.append("nvidia")
         if self.github_key and self._is_provider_available("github"):

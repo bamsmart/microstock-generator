@@ -214,6 +214,7 @@ def test_tight_crop():
 
 def test_validator_and_csv_export():
     cfg = load_config()
+    cfg.enable_quantitative_qc = False  # Solid-color dummy canvas tests dimension/format/CSV only
     validator = TechnicalValidator(cfg)
 
     with tempfile.TemporaryDirectory() as tmp_dir:

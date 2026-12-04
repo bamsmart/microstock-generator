@@ -649,7 +649,7 @@ def test_free_tier_router_replaces_mistral_with_groq_nvidia_github_and_402_break
     assert router.mistral_key == ""
     assert "mistral" not in router.available_text_providers()
     assert "mistral" not in router.available_vision_providers()
-    assert router.available_text_providers() == ["groq", "gemini", "nvidia", "github", "openrouter"]
+    assert router.available_text_providers() == ["gemini", "groq", "nvidia", "github", "openrouter"]
     assert router.available_vision_providers() == ["gemini", "groq", "nvidia", "github", "openrouter"]
 
     # 2. HTTP 402 billing error immediately trips permanent circuit breaker
@@ -671,7 +671,7 @@ def test_free_tier_router_replaces_mistral_with_groq_nvidia_github_and_402_break
 
     def fake_call_gemini(system_prompt, user_text, image_bytes=None, mime_type="image/jpeg", expect_json=True, model_override=None):
         gemini_calls.append(model_override)
-        if model_override == "gemini-3.8-flash":
+        if model_override == "gemini-3.5-flash-lite":
             raise RuntimeError("503 UNAVAILABLE: high demand")
         return '{"passed": true, "provider_model": "' + str(model_override) + '"}'
 
@@ -679,7 +679,7 @@ def test_free_tier_router_replaces_mistral_with_groq_nvidia_github_and_402_break
     parsed_gem, prov_gem = router.analyze_image_json(b"fakejpeg", "sys", "usr")
     assert prov_gem == "gemini"
     assert parsed_gem["passed"] is True
-    assert gemini_calls == ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    assert gemini_calls == ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
 
     # 5. Groq Vision, NVIDIA NIM, and GitHub Models send valid OpenAI multimodal image payloads
     for target_prov, expected_endpoint, expected_model in (

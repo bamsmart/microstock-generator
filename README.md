@@ -41,8 +41,8 @@ flowchart TD
     QG --> ORB["[1c/5] ORB Visual Clustering<br>Max 3 variations/concept + Min 4 concepts/batch"]
     ORB --> V["[2/5] Free-Tier Vision QC + 3-Tier SEO<br>Includes quant metrics + Prompt Auto-Rename -> rejected_ai_qa/"]
     V --> U["[3/5] Pre-Upscale USM (<300) + Smart Upscayl 4x<br>Staging sharpening copy + Skips >= 12 MP"]
-    U --> PP["[4/5] White Matte Flatten (>250 -> #FFFFFF) + Matting<br>BiRefNet/PyMatting PNG or sRGB 95% JPEG | Lanczos <= 20 MP"]
-    PP --> QA["[5/5] Final IQA + XMP/IPTC + CSV + Dark QA Sheet<br>4-100 MP, <= 45 MB, <= 30 char filename -> rejected_qa/"]
+    U --> PP["[4/5] Border-Connected White Matte (>244 -> #FFFFFF)<br>BiRefNet/PyMatting PNG (feather 0.5) or sRGB 95% JPEG | Lanczos <= 20 MP"]
+    PP --> QA["[5/5] Hard-Reject IQA + Auto-Diversify SEO + XMP/CSV<br>blur<=0.45, noise<=12, halo<=0.25, 4-100 MP -> rejected_qa/"]
 
     VID --> VP["5-60s & 1080p/4K Preflight + 3-Frame t=5s Vision QC<br>FFmpeg -an + ProRes 422 HQ .mov (default) or H.264 .mp4"]
 
@@ -56,13 +56,13 @@ flowchart TD
 
 ## Core v3.3 Capabilities
 
-- **3-File Tool-Specific Step 1 Prompts (`--research-all`):** Rotates **43 Global Commercial Events** (`event_history.json` 45-day cooldown) across the **H-45..H-150 buyer window**, blends 10-country **Google Trends RSS**, validates every prompt against banned-word/surface/pastel/film/aspect rules (`prompt_validation_log.jsonl`), and writes **3 separate `.txt` files**:
+- **3-File Tool-Specific Step 1 Prompts (`--research-all` & `--import-json`):** Prioritizes **Gemini (`gemini-3.5-flash-lite`)** to rotate **43 Global Commercial Events** (`event_history.json` 45-day cooldown) across the **H-45..H-150 buyer window**, filters non-commercial sports/news noise from **Google Trends RSS**, marries **Adobe Creative Trends (2026/2027)** with **Winner-Driven Cohesive PNG Sets** (dark/jewel-tone ornate craft hero props across distinct subjects), auto-upgrades isolated prompts to v3.3 anti-vignette rules (`prompt_validation_log.jsonl`), and writes **3 separate `.txt` files**:
   - `prompts_scene_jpg_<ts>.txt` — **Gemini** Scene photography (`3:2`, `.jpg` output).
   - `prompts_isolated_png_<ts>.txt` — **Google Flow** Isolated flat digital `#FFFFFF` cutouts (`1:1`, `.png` output, richly colored opaque tactile subjects, zero `"softbox"`/`"studio sweep"`).
   - `prompts_video_mov_<ts>.txt` — **Google Flow (Veo)** AI motion clips (`16:9` / `9:16`, `.mov` output).
-- **Anti-Similar-Content Defense (Global pHash + ORB Clustering + OpenCLIP):** Checks within-batch pHash (`<= 6`), cross-batch `.portfolio_index.json` pHash (`<= 9`, rejecting Hamming distance `< 10`), ORB + Lowe ratio visual clustering (**Max 3 variations per concept**, **Min 4 distinct concepts per batch**), Keyword Jaccard overlap (`<= 65%`), and optional OpenCLIP `ViT-B-32` cosine similarity (`>= 0.92`).
-- **Pre-LLM Quantitative QC & Pre-Upscale Sharpening:** Measures 4 MP ROI Laplacian sharpness (`>= 100.0`), 2px-eroded `#FFFFFF` floor uniformity (`std < 10.0`) & true high-frequency noise (`var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before spending Vision quota, then injects those exact metrics into `VisionQAAuditor` and applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) to a staging copy when `Laplacian < 300.0` (never mutating `raw/`).
-- **Anti-Halo Matting, Enclosed-Window Punching & 16–20 MP Supersampling:** Flattens near-white matte borders (`RGB > 250 -> #FFFFFF`) prior to BiRefNet-Lite + Guided Filter + enclosed `#FFFFFF` window/sliver punching (up to 55% image area & `3x3` narrow-gap detection) + Color-Projection Matting + background-aware `fill_interior_pinholes` + `refine_alpha_boundary` anti-aliased edge smoothing + PyMatting `estimate_foreground_ml` (MIT), skips Upscayl when raw inputs are already `>= 12 MP`, caps output at `<= 20 MP` via Lanczos, and exports sRGB `IEC61966-2.1` assets + pure-Python lossless Adobe XMP/EXIF.
+- **Anti-Similar-Content Defense (Global pHash + ORB Clustering + Auto-Diversified SEO + OpenCLIP):** Checks within-batch pHash (`<= 6`), cross-batch `.portfolio_index.json` pHash (`<= 9`, rejecting Hamming distance `< 10`), ORB + Lowe ratio visual clustering (**Max 3 variations per concept**, **Min 4 distinct concepts per batch**, `enforce_batch_diversity: true`), **auto-diversifies keywords** when portfolio overlap exceeds `65%` (promoting unique tags to top-10 slots before XMP/CSV export), and supports optional OpenCLIP `ViT-B-32` cosine similarity (`>= 0.92`).
+- **Pre-LLM Quantitative QC, Strict Vision QC & Hard-Reject Scientific IQA:** Measures 4 MP ROI Laplacian sharpness (`>= 100.0`), 2px-eroded `#FFFFFF` floor uniformity (`std < 10.0`) & true high-frequency noise (`var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before Vision QC; injects Step-1 matched theme/buyer context + quant metrics into **strict Vision QC** (`passed` requires `score >= 0.78` and `0 detected_issues`, strips `"white background"` from transparent PNG titles/keywords); applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) when `Laplacian < 300.0`; and **hard-rejects** final outputs failing `blur_effect > 0.45`, `noise_sigma > 12.0`, or `halo_score > 0.25`.
+- **Border-Connected Anti-Halo Matting, Enclosed-Window Punching & 16–20 MP Supersampling:** Flattens only **border-connected exterior** near-white pixels (`RGB > 244 -> #FFFFFF`, preserving interior specular highlights) prior to BiRefNet-Lite + Guided Filter + enclosed `#FFFFFF` window/sliver punching + Color-Projection Matting + background-aware `fill_interior_pinholes` + configurable `feather_radius` (`0.5` crisp hard-edge) + PyMatting `estimate_foreground_ml` (MIT), skips Upscayl when raw inputs are already `>= 12 MP`, caps output at `<= 20 MP` via Lanczos, and exports sRGB `IEC61966-2.1` assets + pure-Python lossless Adobe XMP/EXIF.
 - **Per-File Incremental Manifest & Prompt Auto-Naming:** SHA-256 `raw_hash` tracking in `result/manifest.json` processes only newly added files; `prompts_*.json` auto-renames random generator filenames to SEO stems (`<= 30 chars`) while strictly preserving `.jpg`/`.png`/`.mov`/`.mp4`.
 - **FFmpeg ProRes `.mov` / H.264 Video Processing:** Strips native Veo audio (`-an`), normalizes non-standard framerates (e.g. `48 -> 30 fps`), exports **Apple ProRes 422 HQ `.mov`** (`yuv422p10le`, `bt709`, default) or `h264_adobe` CBR `.mp4`, audits a 3-frame `t=5.0s` thumbnail filmstrip via Vision QC, and renders `qa_video_contact_sheet.jpg`.
 - **Staggered SFTP Upload Scheduler (`--staggered`):** Distributes uploads round-robin across batches capped at `5 files / 24h` (default) using `.upload_schedule_state.json` to prevent Adobe Stock spam/velocity flags.
@@ -99,9 +99,9 @@ Without API keys, Step 1 uses the offline curated library + compliance validator
 cp .env.example .env
 ```
 
-Set any available free keys in `.env` (**Vision chain:** Gemini Flash/Flash-Lite → Groq Vision `qwen/qwen3.8-27b` → NVIDIA NIM → GitHub Models → OpenRouter `:free`; **Text chain:** Groq → Gemini → NVIDIA → GitHub → OpenRouter `:free`):
-- `GEMINI_API_KEY` — Primary Vision QC + SEO Metadata with automatic Flash-Lite fallback ([Google AI Studio](https://aistudio.google.com/apikey))
-- `GROQ_API_KEY` — Fast LLM for Step 1 Research + Vision Fallback #1 `qwen/qwen3.8-27b` ([Groq Console](https://console.groq.com/keys))
+Set any available free keys in `.env` (**Text & Vision chain:** Gemini `gemini-3.5-flash-lite` → Groq → NVIDIA NIM → GitHub Models → OpenRouter `:free`):
+- `GEMINI_API_KEY` — Primary Step 1 Concept Synthesis & Vision QC + SEO Metadata ([Google AI Studio](https://aistudio.google.com/apikey))
+- `GROQ_API_KEY` — Fast Fallback #1 for Step 1 Research & Vision `qwen/qwen3.8-27b` ([Groq Console](https://console.groq.com/keys))
 - `NVIDIA_API_KEY` *(optional)* — Free-tier Vision (`Nemotron VL` / `Gemma 4`) & text fallback, zero credit card ([NVIDIA Build](https://build.nvidia.com))
 - `GITHUB_TOKEN` *(optional)* — GitHub Models (`models:read` PAT) fallback ([GitHub Tokens](https://github.com/settings/tokens))
 - `OPENROUTER_API_KEY` *(optional)* — `:free` Vision & text fallback ([OpenRouter](https://openrouter.ai/keys))
@@ -154,7 +154,8 @@ Run reports are stored in `logs/run_<mode>_YYYY-MM-DD_HHMMSS.txt` with secrets a
 ./run.sh --research-all --events 3 --per-type 3 # Custom event/prompt counts
 ./run.sh --research-all --niche "Ramadan"       # Spotlight 1 event (3+3+3 = 9 prompts)
 ./run.sh --validate-prompts                     # Audit latest prompts_*.json compliance
-./run.sh --research --count 12 --niche "Coffee" # Legacy image-only prompt pack
+./run.sh --import-json batch.json --batch-slug cny_2027 --theme "Chinese New Year 2027"
+./run.sh --research --count 12 --niche "Coffee" # Image-only pack (~67% Isolated PNG / 33% Scene)
 ./run.sh --research-video --video-category vfx_overlay --count 8
 
 # Step 2: Process Batches (Images + Videos)
@@ -210,24 +211,31 @@ upscaling:
   pre_upscale_sharpen_laplacian_threshold: 300.0
 
 segmentation:
-  model: "birefnet-general-lite"
-  enable_pymatting: true
-  flatten_white_matte_threshold: 250 # Snap RGB > 250 -> #FFFFFF pre-segmentation
+  bg_model: "birefnet-general-lite"
+  use_pymatting_foreground: true
+  white_matte_threshold: 244         # Border-connected exterior RGB > 244 -> #FFFFFF
+  feather_radius: 0.5                # Crisp hard-edge smoothing for craft PNGs
 
 validation:
-  phash_threshold: 6                 # Within-batch duplicate threshold
+  dedup_phash_threshold: 6           # Within-batch duplicate threshold
   portfolio_dedup_threshold: 9       # Cross-batch pHash threshold (reject distance < 10)
-  keyword_overlap_threshold: 0.65    # Max Jaccard keyword overlap across portfolio
+  max_keyword_overlap_ratio: 0.65    # Auto-diversify keywords when overlap >= 65%
+  max_blur_effect: 0.45              # Hard-reject blurry outputs when quant QC enabled
+  max_noise_sigma: 12.0              # Hard-reject noisy outputs when quant QC enabled
+  max_halo_score: 0.25               # Hard-reject cutout edge halo > 0.25
   enable_quantitative_qc: true       # Laplacian>=100, WhiteBG std<10 / var<5, Halo<0.15, ICC
   enable_visual_clustering: true     # ORB feature clustering (max 3 variations/concept)
-  visual_cluster_max_per_concept: 3
+  max_variations_per_cluster: 3
   min_batch_concepts: 4
+  enforce_batch_diversity: true
+
+metadata:
+  gemini_text_model: "gemini-3.5-flash-lite"
 
 upload:
-  staggered_enabled: false
+  staggered_enabled: true
   staggered_max_files_per_day: 5
-  staggered_interval_hours: 24.0
-  staggered_round_robin_batches: true
+  staggered_interval_hours: 24
 
 video:
   export_profile: "prores_hq"        # Apple ProRes 422 HQ .mov (default) or "h264_adobe" .mp4
