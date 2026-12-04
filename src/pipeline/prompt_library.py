@@ -54,8 +54,9 @@ NEGATIVE_PROMPT_ISOLATED = (
 )
 
 NEGATIVE_PROMPT_SCENE = (
-    "text, letters, logo, watermark, signature, people faces, hands, distorted anatomy, blur, noise, grain, "
-    "jpeg artifacts, oversaturated, overprocessed, plastic look, cluttered composition, cropped subject"
+    "text, letters, logo, watermark, signature, people faces, hands, distorted anatomy, motion blur, "
+    "out-of-focus main subject, noise, grain, jpeg artifacts, oversaturated, overprocessed, plastic look, "
+    "cluttered composition, cropped subject"
 )
 
 # Rotating evergreen high-demand niches (adds daily variety on top of the seasonal window)
@@ -98,7 +99,7 @@ _WHITE_SUBJECT_PAT = re.compile(
 )
 
 _COMMERCIAL_HUMAN_PATS = (
-    (re.compile(r"\b(?<!-)hand(?!-?painted|-?crafted|-?made|-?woven|-?carved|-?thrown|-?dyed|-?stitched|-?knit|-?forged|-?hammered|-?embossed|-?tooled|-?glazed|-?blown|-?beaten|s-free|le|les|bag|bags)\b", re.I), "human hands/release risk"),
+    (re.compile(r"\b(?<!-)hand(?!-?drawn|-?painted|-?crafted|-?made|-?woven|-?carved|-?thrown|-?dyed|-?stitched|-?knit|-?forged|-?hammered|-?embossed|-?tooled|-?glazed|-?blown|-?beaten|s-free|le|les|bag|bags)\b", re.I), "human hands/release risk"),
     (re.compile(r"\bhands\b(?!-free)", re.I), "human hands/release risk"),
     (re.compile(r"\b(?:fingers|person|people|volunteer|volunteers|practitioner|skier|crowd|portrait of|team of professionals|human face|faces)\b", re.I), "human/anatomy/release risk"),
 )
@@ -196,6 +197,26 @@ def validate_single_prompt(entry: Dict[str, Any]) -> List[str]:
     for r in assess_commercial_ai_risk(prompt, subject=subject, asset_type=asset_type):
         if r not in issues:
             issues.append(r)
+
+    from .design_assets import DESIGN_FORMATS, validate_design_prompt
+
+    if asset_type in DESIGN_FORMATS:
+        for r in validate_design_prompt(asset_type, prompt, subject=subject):
+            if r not in issues:
+                issues.append(r)
+        if asset_type == "decor_png":
+            for r in assess_isolation_risk(subject):
+                msg = f"decor edge-risk: {r}"
+                if msg not in issues:
+                    issues.append(msg)
+        if asset_type in ("decor_png", "vector_icon"):
+            for r in assess_isolated_contrast_risk(subject):
+                if r not in issues:
+                    issues.append(r)
+            for r in assess_isolated_defect_terms(prompt):
+                msg = f"cutout studio violation: {r}"
+                if msg not in issues:
+                    issues.append(msg)
 
     if asset_type == "isolated":
         for r in assess_isolation_risk(combined):
@@ -309,8 +330,54 @@ SCENE_SUBJECTS: List[Dict] = [
 SCENE_VARIANTS: List[Tuple[str, str]] = [
     ("ovl", "overhead flatlay composition, clean negative copy space on the left third"),
     ("45r", "45-degree editorial angle, clean negative copy space on the right third"),
-    ("eyt", "eye-level shallow depth of field, clean negative copy space in the upper third"),
+    ("eyt", "eye-level view with the main subject in crisp focus and a gently softened background, clean negative copy space in the upper third"),
 ]
+
+# Outdoor / aerial / landscape compositions (no flatlays, no window light)
+OUTDOOR_SCENE_VARIANTS: List[Tuple[str, str]] = [
+    ("aer", "high aerial drone view looking down at a gentle angle, clean open sky or uniform area in the upper third for copy space"),
+    ("wid", "wide establishing view at eye level with a low horizon, generous clean sky copy space in the upper half"),
+    ("top", "straight top-down drone view with strong graphic patterns, a calm uniform area on the right third for copy space"),
+]
+
+# Abstract / bokeh / backdrop compositions (no lens talk, no tabletop props)
+ABSTRACT_SCENE_VARIANTS: List[Tuple[str, str]] = [
+    ("abl", "main visual elements concentrated on the right, smooth empty area on the left half for copy space"),
+    ("abc", "elements framing the edges, calm empty center for copy space"),
+    ("abt", "elements along the bottom edge, smooth empty upper area for copy space"),
+]
+
+_OUTDOOR_PAT = re.compile(
+    r"\b(?:aerial|drone|landscape|hills?|mountains?|plantations?|rice fields?|rice terraces?|forest(?!\s+green)|"
+    r"farmland|orchard|vineyard|coastline|beach|ocean|lake|valley|desert|skyline|rooftop|wind turbines?|"
+    r"solar (?:array|farm|panels?)|meadow|countryside|island(?!\s+counter)|waterfall|jungle|tea garden|horizon|balcony)\b",
+    re.I,
+)
+_ABSTRACT_PAT = re.compile(r"\b(?:bokeh|abstract|gradient|light leaks?)\b", re.I)
+_TABLETOP_PAT = re.compile(
+    r"\b(?:table|tabletop|desk|counter|shelf|tray|board|bench|windowsill|podium|pedestal|flatlay|plate|bowl|kitchen)\b", re.I
+)
+
+
+def scene_recipe_for(subject: str) -> str:
+    """Pick the scene recipe ('outdoor', 'abstract', 'tabletop') that fits the subject."""
+    subj = subject or ""
+    if _TABLETOP_PAT.search(subj):
+        return "tabletop"
+    if _OUTDOOR_PAT.search(subj):
+        return "outdoor"
+    if _ABSTRACT_PAT.search(subj):
+        return "abstract"
+    return "tabletop"
+
+
+def scene_variants_for(subject: str) -> List[Tuple[str, str]]:
+    recipe = scene_recipe_for(subject)
+    if recipe == "outdoor":
+        return OUTDOOR_SCENE_VARIANTS
+    if recipe == "abstract":
+        return ABSTRACT_SCENE_VARIANTS
+    return SCENE_VARIANTS
 
 
 def _rank_by_months(items: List[Dict], target_months: List[int], rotation_seed: int) -> List[Dict]:
@@ -341,6 +408,21 @@ def build_offline_isolated_prompt(subject: str, view: str) -> str:
 
 
 def build_offline_scene_prompt(subject: str, composition: str) -> str:
+    recipe = scene_recipe_for(subject)
+    if recipe == "outdoor":
+        return (
+            f"Commercial landscape photograph of {subject}, {composition}, "
+            "natural outdoor daylight with soft even light, true-to-life natural colors, "
+            "wide angle lens with sharp detail from foreground to horizon, straight level horizon, "
+            "balanced uncluttered composition with clear commercial utility, "
+            "no people, no vehicles, no text, no logos, no watermarks"
+        )
+    if recipe == "abstract":
+        return (
+            f"Commercial abstract background of {subject}, {composition}, "
+            "smooth clean gradients, rich harmonious color palette, soft luminous light, "
+            "no objects in the copy space, no people, no text, no logos, no watermarks"
+        )
     return (
         f"Commercial editorial photograph of a {subject}, {composition}, "
         "soft natural window daylight, authentic surface micro-textures, realistic editorial color grading, "
@@ -364,8 +446,9 @@ def generate_offline_candidates(
     candidates: List[Dict] = []
     # Variant-major ordering: every subject appears once before any subject repeats with a new angle
     for v_idx in range(len(variants)):
-        v_code, v_text = variants[(v_idx + rotation_seed) % len(variants)]
         for item in ranked:
+            item_variants = variants if asset_type == "isolated" else scene_variants_for(item["subject"])
+            v_code, v_text = item_variants[(v_idx + rotation_seed) % len(item_variants)]
             slug = re.sub(r"[^a-z0-9]+", "_", item["subject"].lower()).strip("_")
             candidates.append({
                 "asset_type": asset_type,

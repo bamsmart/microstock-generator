@@ -521,7 +521,7 @@ def test_three_separate_prompt_files_gemini_and_google_flow():
 
         # 4. prompt_matcher matches all 3 types from saved prompts_*.json
         entries = load_recent_prompt_entries([out])
-        assert len(entries) == 12
+        assert len(entries) == 12 + 5 * res["events_count"]  # + design resources per event
         for a_type, pool in (("scene", res["events"][0]["scene"]), ("isolated", res["events"][0]["isolated"]), ("video", res["events"][0]["video"])):
             sample = pool[0]
             matched = match_prompt_filename_stem(

@@ -487,7 +487,7 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
         res = run_research_all_step(cfg)
 
     assert res["events_count"] == 5
-    assert res["count"] == 45
+    assert res["count"] == 45 + 25  # + 5 design resources per event
     assert sum(len(ev["scene"]) for ev in res["events"]) == 15
     assert sum(len(ev["isolated"]) for ev in res["events"]) == 15
     assert sum(len(ev["video"]) for ev in res["events"]) == 15
@@ -496,7 +496,7 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
     assert res["video_txt_path"].exists()
     assert res["json_path"].exists()
     # Strictly 3 tool-specific .txt files (scene_jpg, isolated_png, video_mov) and 1 .json file created
-    assert len(list(cfg.prompts_dir.glob("prompts_*.txt"))) == 3
+    assert len(list(cfg.prompts_dir.glob("prompts_*.txt"))) == 4  # scene + isolated + video + design
     assert len(list(cfg.prompts_dir.glob("prompts_*.json"))) == 1
     for ev in res["events"]:
         assert len(ev["scene"]) == 3
@@ -513,7 +513,8 @@ def test_global_events_catalog_edge_safe_and_complete():
 
     covered_months = set()
     for ev in GLOBAL_EVENTS_CATALOG:
-        covered_months.add(ev["month"])
+        if not ev.get("evergreen"):
+            covered_months.add(ev["month"])
         assert len(ev["scene_seeds"]) == 3
         assert len(ev["isolated_seeds"]) == 3
         assert len(ev["video_seeds"]) == 3
@@ -547,7 +548,7 @@ def test_daily_global_events_never_repeat_across_5_days(tmp_path):
             log_callback=lambda *_: None,
         )
         assert res["events_count"] == 5
-        assert res["count"] == 45
+        assert res["count"] == 45 + 25  # + 5 design resources per event
         for ev in res["events"]:
             seen_event_ids.append(ev["event_id"])
             assert len(ev["scene"]) == 3
@@ -577,7 +578,7 @@ def test_niche_spotlight_lunar_new_year_2027_3_3_3(tmp_path):
         log_callback=lambda *_: None,
     )
     assert res["events_count"] == 1
-    assert res["count"] == 9
+    assert res["count"] == 9 + 5  # + 5 design resources
     ev = res["events"][0]
     assert "Lunar Chinese New Year 2027" in ev["name"]
     assert "Goat" in ev["name"]
@@ -595,3 +596,71 @@ def test_niche_spotlight_lunar_new_year_2027_3_3_3(tmp_path):
         assert len(p["suggested_filename"]) <= 30
 
 
+
+
+# ---------------------------------------------------------------------------
+# v3.4 Design-resource formats (overlay / texture / banner / decor PNG / icon)
+# ---------------------------------------------------------------------------
+def test_design_assets_every_event_has_compliant_seeds():
+    from src.pipeline.design_assets import (
+        DESIGN_FORMAT_ORDER,
+        build_design_prompt,
+        design_seeds_for_event,
+    )
+    from src.pipeline.global_events import GLOBAL_EVENTS_CATALOG
+    from src.pipeline.prompt_library import validate_single_prompt
+
+    for ev in GLOBAL_EVENTS_CATALOG:
+        seeds = design_seeds_for_event(ev)
+        for fmt in DESIGN_FORMAT_ORDER:
+            assert seeds.get(fmt), f"{ev['event_id']} missing {fmt} seed"
+            for i, subj in enumerate(seeds[fmt]):
+                entry = {"asset_type": fmt, "subject": subj, "prompt": build_design_prompt(fmt, subj, style_index=i)}
+                assert validate_single_prompt(entry) == [], f"{ev['event_id']} {fmt}: {subj}"
+
+
+def test_design_assets_prompt_pack_and_fx_routing(tmp_path):
+    router = FreeTierLLMRouter()
+    router.gemini_key = ""
+    router.groq_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
+    router.openrouter_key = ""
+    researcher = HighDemandResearcher(llm_router=router)
+
+    res = researcher.run_unified_event_research(
+        output_dir=tmp_path,
+        events_count=1,
+        per_type_count=1,
+        niche_focus="christmas",
+        today=date(2026, 12, 4),
+        log_callback=lambda *_: None,
+    )
+    ev = res["events"][0]
+    # Backlog mode: Christmas is already in season on Dec 4 -> targets next year
+    assert "2027" in ev["name"]
+    formats = [d["design_format"] for d in ev["design"]]
+    assert formats == ["overlay", "texture", "banner_bg", "decor_png", "vector_icon"]
+    by_fmt = {d["design_format"]: d for d in ev["design"]}
+    assert by_fmt["overlay"]["folder_slug"].endswith("_fx")
+    assert by_fmt["texture"]["folder_slug"].endswith("_fx")
+    assert not by_fmt["banner_bg"]["folder_slug"].endswith("_fx")
+    assert "#000000" in by_fmt["overlay"]["prompt"]
+    assert by_fmt["decor_png"]["suggested_filename"].endswith(".png")
+    assert by_fmt["overlay"]["suggested_filename"].endswith(".jpg")
+    for d in ev["design"]:
+        assert len(d["suggested_filename"]) <= 30
+    txt = res["design_txt_path"].read_text(encoding="utf-8")
+    assert "DESIGN RESOURCE ASSETS" in txt and "christmas_holiday_fx/raw/" in txt
+    assert res["validation_report"]["flagged_count"] == 0
+
+
+def test_scene_recipe_outdoor_has_no_window_light():
+    from src.pipeline.prompt_library import build_offline_scene_prompt, scene_recipe_for
+
+    assert scene_recipe_for("aerial view of a vast oil palm plantation") == "outdoor"
+    assert scene_recipe_for("rooftop solar panels under a clear blue sky") == "outdoor"
+    assert scene_recipe_for("minimalist oak desk with a linen notebook") == "tabletop"
+    assert scene_recipe_for("crimson background with golden bokeh") == "abstract"
+    outdoor = build_offline_scene_prompt("aerial view of green rice terraces", "wide view")
+    assert "window" not in outdoor and "50mm" not in outdoor

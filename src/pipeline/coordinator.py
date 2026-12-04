@@ -21,6 +21,7 @@ try:
 except ImportError:
     fcntl = None
 
+from .design_assets import is_fx_folder
 from .compliance import sanitize_filename
 from .config import PipelineConfig, load_config
 from .dedup import (
@@ -754,13 +755,17 @@ class PipelineCoordinator:
             kept_images = cross_kept
 
         # Determine per-image asset type (stem -> 'isolated' or 'scene')
+        # Design-resource folders (<event>_fx: overlays & textures) are always JPG scenes with relaxed grain/blur QC.
+        fx_folder = is_fx_folder(folder.name)
+        if fx_folder:
+            self.log("  🎨 Design FX folder detected (overlay/texture): forcing JPG output, grain/bokeh treated as intentional.")
         image_types: Dict[str, str] = {}
         existing_kept: List[Path] = []
         for img_path in kept_images:
             if not img_path.exists():
                 self.log(f"  ⏭️  Skipping missing raw asset: {img_path.name}")
                 continue
-            if not self.config.remove_bg:
+            if not self.config.remove_bg or fx_folder:
                 detected = "scene"
             else:
                 detected = classify_asset_type(img_path) if asset_type == "auto" else asset_type
@@ -787,6 +792,9 @@ class PipelineCoordinator:
                     kept_after_quant.append(img_path)
                     continue
 
+                if not q_res["passed"] and fx_folder and set(q_res.get("critical_failures", [])) <= {"blurry"}:
+                    q_res = dict(q_res, passed=True)
+                    q_res.setdefault("warnings", []).append("Low Laplacian accepted: intentional soft texture/overlay (FX folder).")
                 if not q_res["passed"]:
                     ai_rejected_count += 1
                     _safe_quarantine(img_path, rejected_ai_folder)
@@ -891,6 +899,11 @@ class PipelineCoordinator:
                 else:
                     self.log(f"  🔎 [{idx}/{len(kept_images)}] Inspecting '{img_path.name}' ({img_type.upper()})...")
                     effective_hint = prompt_hint or folder.name
+                    if fx_folder:
+                        effective_hint = (
+                            f"{effective_hint} | DESIGN RESOURCE: seamless texture or Screen-blend overlay on black; "
+                            "grain, particles, bokeh and the lack of a main subject are intentional"
+                        )
                     if pre_prompt_entries:
                         pre_match = match_prompt_filename_stem(
                             title="",
@@ -1219,7 +1232,9 @@ class PipelineCoordinator:
                 continue
 
             try:
-                val_res = self.validator.validate_asset(final_path, asset_type=img_type)
+                val_res = self.validator.validate_asset(
+                    final_path, asset_type=img_type, intentional_texture=fx_folder
+                )
                 if val_res.get("missing"):
                     self.log(f"  ⏭️  Skipping missing result asset (removed during run): {final_path.name}")
                     manifest.mark_raw_removed(raw_hashes.get(orig_stem, ""), orig_stem, final_path.name)

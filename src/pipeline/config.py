@@ -160,6 +160,7 @@ class PipelineConfig:
     research_history_days: int = 120
     research_events_per_day: int = 5
     research_prompts_per_type: int = 3
+    research_design_per_event: int = 5
     research_event_cooldown_days: int = 45
     research_event_horizon_min_days: int = 45
     research_event_horizon_max_days: int = 150
@@ -368,6 +369,7 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.research_history_days = int(res_cfg.get("history_retention_days", cfg.research_history_days))
     cfg.research_events_per_day = int(res_cfg.get("events_per_day", cfg.research_events_per_day))
     cfg.research_prompts_per_type = int(res_cfg.get("prompts_per_type_per_event", cfg.research_prompts_per_type))
+    cfg.research_design_per_event = int(res_cfg.get("design_assets_per_event", cfg.research_design_per_event))
     cfg.research_event_cooldown_days = int(res_cfg.get("event_cooldown_days", cfg.research_event_cooldown_days))
     cfg.research_event_horizon_min_days = int(res_cfg.get("event_horizon_min_days", cfg.research_event_horizon_min_days))
     cfg.research_event_horizon_max_days = int(res_cfg.get("event_horizon_max_days", cfg.research_event_horizon_max_days))

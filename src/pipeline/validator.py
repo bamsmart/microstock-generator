@@ -110,7 +110,9 @@ class TechnicalValidator:
     def __init__(self, config: PipelineConfig):
         self.config = config
 
-    def validate_asset(self, file_path: Path, asset_type: str = "isolated") -> Dict[str, Any]:
+    def validate_asset(
+        self, file_path: Path, asset_type: str = "isolated", intentional_texture: bool = False
+    ) -> Dict[str, Any]:
         """
         Validate single output file against Adobe Stock guidelines.
         Returns a dict with: is_valid (bool), errors (list), warnings (list), stats (dict).
@@ -231,6 +233,7 @@ class TechnicalValidator:
                     reject_critical = bool(
                         getattr(self.config, "enable_quantitative_qc", True)
                         and getattr(self.config, "quant_reject_on_critical", True)
+                        and not intentional_texture  # overlays/textures: grain & bokeh are the product
                     )
                     if iqa["blur_effect"] is not None:
                         results["stats"]["blur_effect"] = iqa["blur_effect"]

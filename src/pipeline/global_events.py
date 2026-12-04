@@ -1392,6 +1392,40 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
                  "Vertical 9:16 ultra-slow subtle rise facing a matte stoneware mug of hot cocoa on warm rustic pinewood with gentle steam wisps and clean upper copy space"),
         ],
     },
+
+    # --- EVERGREEN (eligible every day, local Southeast Asia advantage) ---
+    {
+        "event_id": "tropical_agriculture_sea",
+        "name_tpl": "Southeast Asia Tropical Agriculture & Spices",
+        "month": 0,
+        "evergreen": True,
+        "demand_score": 78,
+        "region": "Southeast Asia / Indonesia",
+        "category": "Industry",
+        "buyer": "Agribusiness & ESG reports, commodity news, food brands, travel and education publishers",
+        "folder_slug": "tropical_agri",
+        "scene_seeds": [
+            "aerial view of a vast oil palm plantation in neat rows with a winding dirt access road",
+            "aerial view of green terraced rice fields curving along a hillside in soft morning light",
+            "wide view of a lush tea garden on rolling hills under a soft overcast sky",
+        ],
+        "isolated_seeds": [
+            "bunch of fresh red oil palm fruits",
+            "whole brown coconut with green husk",
+            "bundle of dark brown cinnamon sticks tied with jute",
+        ],
+        "video_seeds": [
+            _vid("macro_aerial", "16:9", "Steady slow aerial forward glide", "Normal (B-Roll)",
+                 "aerial drone over oil palm plantation rows",
+                 "Steady slow aerial drone forward glide over neat rows of a vast tropical oil palm plantation with a dirt road curving through under soft daylight"),
+            _vid("macro_aerial", "16:9", "Steady slow aerial lateral glide", "Normal (B-Roll)",
+                 "aerial drone over green rice terraces",
+                 "Steady slow aerial lateral glide over lush green terraced rice fields following the curves of the hillside in soft morning light"),
+            _vid("vertical_broll", "9:16", "Locked-off vertical tripod", "Normal (Vertical 9:16)",
+                 "vertical tea garden rows on misty hills",
+                 "Vertical 9:16 locked-off shot of bright green tea bushes in curved rows on a hillside with soft mist drifting in the background and clean upper copy space"),
+        ],
+    },
 ]
 
 
@@ -1449,8 +1483,20 @@ class EventHistory:
                     pass
 
 
-def _hydrate_event(spec: Dict[str, Any], ref_today: date) -> Dict[str, Any]:
+def _hydrate_event(spec: Dict[str, Any], ref_today: date, min_lead_days: int = 0) -> Dict[str, Any]:
+    if spec.get("evergreen") or int(spec.get("month", 0)) == 0:
+        hydrated = dict(spec)
+        hydrated["name"] = spec["name_tpl"].format(
+            year=ref_today.year, next_year=ref_today.year + 1, zodiac=lunar_zodiac_for_year(ref_today.year)
+        )
+        hydrated["year"] = ref_today.year
+        return hydrated
     yr = resolve_event_year(int(spec["month"]), ref_today=ref_today)
+    # Backlog mode: an event that is already in season (or closer than the upload lead time) targets next year
+    if min_lead_days > 0:
+        months_ahead = (int(spec["month"]) - ref_today.month) % 12
+        if months_ahead * 30 < min_lead_days:
+            yr = ref_today.year + 1 if int(spec["month"]) >= ref_today.month else yr
     zodiac = lunar_zodiac_for_year(yr)
     name = spec["name_tpl"].format(year=yr, next_year=yr + 1, zodiac=zodiac)
     hydrated = dict(spec)
@@ -1538,7 +1584,7 @@ def select_daily_global_events(
             for _, spec in scored:
                 if len(selected) >= count:
                     break
-                selected.append(_hydrate_event(spec, ref))
+                selected.append(_hydrate_event(spec, ref, min_lead_days=horizon_min_days))
         else:
             selected.append(_custom_niche_event(niche_focus, ref))
 
@@ -1555,7 +1601,7 @@ def select_daily_global_events(
 
     # Normal daily global rotation: primary forward window first (sorted by Adobe Stock demand_score), then expand across full catalog if needed
     window_pool = sorted(
-        [s for s in GLOBAL_EVENTS_CATALOG if s["month"] in target_months],
+        [s for s in GLOBAL_EVENTS_CATALOG if s["month"] in target_months or s.get("evergreen")],
         key=lambda s: s.get("demand_score", 80),
         reverse=True,
     )

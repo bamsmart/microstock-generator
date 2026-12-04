@@ -321,6 +321,7 @@ def run_research_all_step(
     per_type_count: Optional[int] = None,
     niche: Optional[str] = None,
     video_category: str = "all",
+    design_per_event: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     1-Click Unified Step 1: Rotate daily Global Events (with 45-day cooldown) and export
@@ -337,6 +338,8 @@ def run_research_all_step(
         events_count = 1 if (niche and niche.strip()) else config.research_events_per_day
     if per_type_count is None:
         per_type_count = config.research_prompts_per_type
+    if design_per_event is None:
+        design_per_event = getattr(config, "research_design_per_event", 5)
 
     router = FreeTierLLMRouter(
         gemini_model=config.gemini_text_model,
@@ -365,6 +368,7 @@ def run_research_all_step(
         history_retention_days=config.research_history_days,
         event_cooldown_days=config.research_event_cooldown_days,
         log_callback=run_logger.log,
+        design_per_event=design_per_event,
     )
 
     event_names = ", ".join(e["name"] for e in result.get("events", []))
@@ -378,6 +382,7 @@ def run_research_all_step(
         f"Scene JPG (Gemini)       : {result['scene_txt_path']}",
         f"Isolated PNG (Flow)      : {result['isolated_txt_path']}",
         f"Video MOV (Flow)         : {result['video_txt_path']}",
+        f"Design Assets            : {result.get('design_txt_path') or '-'}",
         f"Unified JSON             : {result['json_path']}",
     ])
     return result
@@ -713,6 +718,12 @@ def main():
         help="Prompts per asset type (Scene + Isolated + Video) for each event in --research-all (default: 3)"
     )
     parser.add_argument(
+        "--design",
+        type=int,
+        default=None,
+        help="Design-resource prompts per event in --research-all: overlay, texture, banner, decor PNG, icon (default: 5, 0 = off)"
+    )
+    parser.add_argument(
         "--niche",
         type=str,
         default=None,
@@ -950,6 +961,7 @@ def main():
             per_type_count=args.per_type,
             niche=args.niche,
             video_category=args.video_category,
+            design_per_event=args.design,
         )
         return
 

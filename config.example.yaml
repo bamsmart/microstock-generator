@@ -127,6 +127,7 @@ research:
   history_retention_days: 120
   events_per_day: 5
   prompts_per_type_per_event: 3
+  design_assets_per_event: 5         # Overlay + Texture + Banner + Decor PNG + Icon per Global Event (0 = off)
   event_cooldown_days: 45
   event_horizon_min_days: 45
   event_horizon_max_days: 150

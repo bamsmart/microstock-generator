@@ -192,3 +192,21 @@ upload:
 - **Isolated PNG Cleanup**: Fill tiny interior alpha pinholes (≤ 64 px), strip white matte fringes, zero RGB on transparent pixels, tight crop with 3% margin, auto-reupscale if under 4.0 MP.
 - **100% Zoom QC**: Reject soft edges, gray halos, pixel cracks, noise in white space, extra fingers, garbled text, and over-sharpened artifacts *before* upscaling.
 - **Portal Submission**: Classify GenAI assets as **Illustrations**, check **"Created using generative AI tools"**, and check **"People and Property are fictional"** when applicable.
+---
+
+## 10. Design Resource Formats (v3.4 — Overlay, Texture, Banner, Decor PNG, Icon)
+Step 1 (`--research-all`) now also writes `prompts_design_assets_*.txt` with **5 design-resource prompts per event** (`research.design_assets_per_event`, CLI `--design N`, `0` = off). These are cheap-to-make designer raw materials that sell steadily alongside scenes and isolated objects:
+
+| Format | Output | Ratio | Recipe essentials | Batch folder |
+|---|---|---|---|---|
+| `overlay` | JPG | 16:9 | Particles/snow/glitter/bokeh evenly spread on pure solid black `#000000` for Screen blend | `<event>_fx/raw/` |
+| `texture` | JPG | 1:1 | Seamless tileable, uniform edge to edge, no focal point, flat even light | `<event>_fx/raw/` |
+| `banner_bg` | JPG | 16:9 | Decorative elements on one side + large empty copy-space area | `<event>/raw/` |
+| `decor_png` | PNG | 3:2 / 1:1 | Several TOUCHING elements forming one connected silhouette (corner border, garland, cluster) on flat `#FFFFFF` | `<event>/raw/` |
+| `vector_icon` | PNG | 1:1 | One flat / line / doodle icon, 2–4 flat colors, no gradients/shading, on `#FFFFFF` (optionally Image Trace to EPS/SVG) | `<event>/raw/` |
+
+- Folders ending in `_fx` are always processed as JPG scenes; grain/bokeh blur failures become warnings instead of hard rejects (they are the product).
+- `decor_png` relaxes the single-object "no props" rule but keeps every edge-risk, contrast and shadow check of isolated PNGs.
+- Isolated subjects no longer have to be "ornate luxury": simple, clearly recognizable everyday/seasonal objects are valid as long as they are opaque and contrast strongly with `#FFFFFF`.
+- Scene prompts pick a recipe from the subject: `tabletop` (window light, 50mm), `outdoor` (aerial/landscape, wide angle, no window light) or `abstract` (bokeh/gradient backgrounds).
+- `--niche "<event>"` for an event already in season (e.g. Christmas in December) targets next year (backlog mode).

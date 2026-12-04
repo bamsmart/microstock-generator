@@ -176,6 +176,11 @@ def lint_commercial_prompt(prompt: str, asset_type: str = "scene") -> Tuple[str,
     # 3. Guarantee mandatory commercial guardrails per asset type
     from .prompt_library import ISOLATED_RECIPE_PARTS, assess_isolation_risk
 
+    from .design_assets import DESIGN_FORMATS, ensure_design_guardrails
+
+    if asset_type in DESIGN_FORMATS:
+        return ensure_design_guardrails(asset_type, cleaned), warnings
+
     additions: List[str] = []
     if asset_type == "isolated":
         # Warn about edge-risk materials (glass, fur, smoke, droplets, etc.) that cause PNG halos/pixel gaps

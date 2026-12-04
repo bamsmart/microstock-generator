@@ -23,6 +23,15 @@ from typing import Any, Dict, List, Optional, Tuple
 from .compliance import FORBIDDEN_KEYWORDS, lint_commercial_prompt, lint_video_prompt, sanitize_filename
 from .json_importer import _upgrade_isolated_prompt
 from .global_events import EventHistory, daily_trend_regions, select_daily_global_events
+from .design_assets import (
+    DESIGN_FORMATS,
+    FX_FOLDER_SUFFIX,
+    build_design_prompt,
+    design_aspect_ratio,
+    design_folder_slug,
+    design_formats_for_count,
+    design_seeds_for_event,
+)
 from .llm_router import FreeTierLLMRouter, build_ssl_context
 from .prompt_history import PromptHistory
 from .prompt_library import (
@@ -35,6 +44,7 @@ from .prompt_library import (
     build_offline_scene_prompt,
     daily_niche_rotation,
     generate_offline_candidates,
+    scene_variants_for,
     validate_prompt_pack,
     validate_single_prompt,
 )
@@ -162,11 +172,14 @@ _TREND_NOISE_PAT = re.compile(
 # Official Adobe Stock 2026/2027 High-Demand Creative Trends married with proven Winning PNG DNA
 ADOBE_HIGH_DEMAND_TRENDS_LINE = (
     "ADOBE STOCK HIGH-DEMAND CREATIVE TRENDS (2026/2027) x WINNING ISOLATED PNG DNA: "
-    "(1) 'All the Feels' — rich tactile craftsmanship (grained espresso leather, embossed antique gold/brass filigree, "
-    "carved walnut/mahogany, hammered copper, deep crimson/navy/emerald glazed ceramic); "
-    "(2) 'Local Flavor' — authentic cultural/regional heritage objects executed at luxury studio standard; "
-    "(3) 'AI Craftsmanship' — ornate, high-utility hero design props (for posters, packaging, invitations, book covers) "
-    "that are visually UNIQUE against Adobe Stock's global catalog (NEVER plain generic minimalist cubes, blocks, or pale pastels)."
+    "ROTATE styles across the set instead of forcing one look: "
+    "(1) 'Simple & Useful' — clean, instantly recognizable everyday or seasonal objects that designers drop straight into "
+    "cards, menus, posters and social posts (a plain red ornament, a pine sprig, a ripe fruit, a kraft gift box); "
+    "(2) 'All the Feels' — rich tactile craftsmanship (grained leather, hammered brass, carved wood, glazed ceramic); "
+    "(3) 'Local Flavor' — authentic cultural/regional heritage objects at studio standard; "
+    "(4) '3D matte clay' — friendly bold-colored icon objects. "
+    "Simple is NOT a defect: what matters is a clear silhouette, saturated medium-to-dark color with strong contrast against #FFFFFF, "
+    "and real buyer utility. Avoid only near-duplicates of the most common catalog shots."
 )
 
 
@@ -331,9 +344,9 @@ class HighDemandResearcher:
                 "buyer utility, and generous clean negative copy space (left/right/upper third) for designer headlines.\n"
                 "6. FOR 'isolated' PROMPTS (1:1 — CRITICAL QUALITY & HIGH-CONVERTING PNG GUARDRAILS FOR GOOGLE FLOW / IMAGEN 4):\n"
                 f"   - {ADOBE_HIGH_DEMAND_TRENDS_LINE}\n"
-                "   - Subject MUST be a visually UNIQUE, solid, OPAQUE, RICHLY COLORED hero prop (deep dark/jewel tones: espresso leather, "
-                "midnight navy, forest green, burgundy/crimson lacquer, antique brushed gold/brass, carved walnut wood, embossed ceramic) "
-                "with ornate tactile micro-texture and high commercial utility. NEVER generate plain generic cubes, simple geometric blocks, or pale pastels.\n"
+                "   - Subject MUST be a solid, OPAQUE, clearly recognizable object with saturated medium-to-dark color and strong contrast "
+                "against white (e.g. crimson, forest green, navy, terracotta, brass, walnut, cobalt). It may be simple and everyday or "
+                "richly crafted — rotate styles across the set. Avoid only white/cream/pale pastel subjects.\n"
                 "   - STRICTLY FORBIDDEN for isolated subjects: transparent/frosted glass, plastic/plant-based film, cellophane, membrane, "
                 "ice cubes, water droplets/condensation, steam, smoke, mist, fur, hair, feathers, tassels, lace, mesh, thin strings, "
                 "watercolor bleed, glitter, confetti, white/cream/ivory objects, OR pale pastel/smooth sugar-cookie subjects (they cause low Laplacian blur & gray studio vignettes).\n"
@@ -369,8 +382,8 @@ class HighDemandResearcher:
                 f"{avoid_line}"
                 f"Generate exactly {n_scene} 'scene' prompts (3:2) and {n_isolated} 'isolated' prompts (1:1). "
                 "COHESIVE SET STRATEGY (FOR HIGHER MULTI-ASSET SALES & ZERO SIMILAR CONTENT): "
-                "Design the isolated PNGs as cohesive dark-luxury/craft hero props across COMPLETELY DIFFERENT physical objects "
-                "(e.g. an embossed leather book, an ornate brass key, a carved mahogany compass box, a wax-sealed scroll) "
+                "Design the isolated PNGs as a cohesive set (shared palette and lighting) across COMPLETELY DIFFERENT physical objects, "
+                "mixing simple everyday items with a few crafted hero pieces, "
                 "so one designer can license multiple PNGs together without any two sharing the same silhouette or subject."
             )
 
@@ -1318,6 +1331,7 @@ class HighDemandResearcher:
         event_cooldown_days: int = 45,
         today: Optional[date] = None,
         log_callback=print,
+        design_per_event: int = 5,
     ) -> Dict[str, Any]:
         """
         1-Click Unified Step 1 Global Event Research:
@@ -1331,6 +1345,7 @@ class HighDemandResearcher:
         ref_today = today or date.today()
         events_count = max(1, int(events_count))
         per_type_count = max(1, int(per_type_count))
+        design_per_event = max(0, int(design_per_event))
 
         history = PromptHistory(
             output_dir / "prompt_history.json",
@@ -1396,6 +1411,34 @@ class HighDemandResearcher:
             ev_scene: List[Dict[str, Any]] = []
             ev_isolated: List[Dict[str, Any]] = []
             ev_video: List[Dict[str, Any]] = []
+            ev_design: List[Dict[str, Any]] = []
+            wanted_formats = design_formats_for_count(design_per_event, rotation_seed)
+
+            def _make_design_entry(fmt: str, subject: str, prompt_text: str) -> Dict[str, Any]:
+                meta = DESIGN_FORMATS[fmt]
+                slot_n = sum(1 for x in ev_design if x["design_format"] == fmt) + 1
+                return {
+                    "event_id": ev["event_id"],
+                    "event_name": ev_name,
+                    "event_region": ev["region"],
+                    "asset_type": fmt,
+                    "design_format": fmt,
+                    "design_label": meta["label"],
+                    "processing": meta["processing"],
+                    "tool": meta["tool"],
+                    "usage": meta["usage"],
+                    "aspect_ratio": design_aspect_ratio(fmt, subject),
+                    "subject": subject,
+                    "theme": ev_name,
+                    "buyer": ev_buyer,
+                    "folder_slug": design_folder_slug(fmt, ev_slug),
+                    "suggested_filename": sanitize_filename(
+                        f"{ev_slug[:18]}_{meta['short']}_{slot_n:02d}", ext=meta["ext"], max_len=30
+                    ),
+                    "prompt": _clean_prompt_forbidden(prompt_text, asset_type=fmt),
+                    "negative_prompt": meta["negative_prompt"],
+                    "extra_keywords": list(meta["keywords"]),
+                }
 
             if has_llm:
                 log_callback(
@@ -1413,14 +1456,22 @@ class HighDemandResearcher:
                     "3. SCENE (3:2): Authentic materials, natural daylight, 50mm lens, generous clean copy space.\n"
                     "4. ISOLATED (1:1 — GOOGLE FLOW / IMAGEN 4 — HIGH-CONVERTING UNIQUE HERO PNG): "
                     f"{ADOBE_HIGH_DEMAND_TRENDS_LINE} "
-                    "Solid OPAQUE DARK/JEWEL-TONE richly colored hero object with ornate tactile micro-texture ONLY "
-                    "(NO plain generic cubes/blocks, NO glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel/smooth sugar cookies); "
+                    "Solid OPAQUE clearly recognizable object with saturated medium-to-dark color (simple everyday OR crafted — rotate styles) "
+                    "(NO glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel/smooth sugar cookies); "
                     "flat pure solid '#FFFFFF' digital white canvas, zero gradient/gray tint/vignette, even shadowless high-key lighting (NEVER 'softbox' or 'studio sweep'), "
                     "100mm macro f/11 razor-sharp edge-to-edge focus, centered with 12% margin, no drop/cast/contact shadows.\n"
                     "5. VIDEO (Google Flow / Veo): Smooth steady camera (locked tripod, ultra-slow dolly, gentle pan, steady aerial), "
                     "never whip pan/shaky/fast cuts; keep t=5.0s thumbnail frame sharp and clear. If vfx_overlay, use solid '#000000' black background.\n"
+                    "6. DESIGN RESOURCES (asset_type 'design', set design_format): designer raw materials that sell steadily. "
+                    "'overlay' = particles/snow/glitter/bokeh/sparks evenly spread on pure solid black (#000000) for Screen blend; "
+                    "'texture' = seamless tileable full-frame surface (grain, paper, fabric, stone), no focal point; "
+                    "'banner_bg' = wide 16:9 background with decorative elements on one side and a large EMPTY copy-space area; "
+                    "'decor_png' = decorative arrangement (corner border, garland, cluster) of several TOUCHING elements forming one connected "
+                    "silhouette on flat pure white (#FFFFFF), no floating pieces; "
+                    "'vector_icon' = ONE simple flat, line, or hand-drawn doodle icon on plain pure white (#FFFFFF), 2-4 flat colors, no gradients/shading.\n"
                     "Respond ONLY in valid JSON with key 'prompts' containing objects:\n"
-                    '{"prompts": [{"asset_type": "scene"|"isolated"|"video", '
+                    '{"prompts": [{"asset_type": "scene"|"isolated"|"video"|"design", '
+                    '"design_format": "overlay"|"texture"|"banner_bg"|"decor_png"|"vector_icon", '
                     '"video_category": "motion_bg"|"vfx_overlay"|"seasonal_video"|"podium_video"|"macro_aerial"|"vertical_broll", '
                     '"aspect_ratio": "3:2"|"1:1"|"16:9"|"9:16", "subject": "concise 3-6 words", '
                     '"camera_motion": "...", "blend_mode": "Normal"|"Screen / Add", '
@@ -1444,10 +1495,12 @@ class HighDemandResearcher:
                     f"{vid_rule}\n"
                     f"{avoid_line}"
                     f"Generate EXACTLY {per_type_count} 'scene' prompts, {per_type_count} 'isolated' prompts, "
-                    f"and {per_type_count} 'video' prompts — ALL strictly tailored to '{ev_name}', "
+                    f"{per_type_count} 'video' prompts, and {design_per_event} 'design' prompts "
+                    f"(design_format in this order, cycling: {', '.join(design_formats_for_count(design_per_event))}) — "
+                    f"ALL strictly tailored to '{ev_name}', "
                     "each with a distinct angle, object, or motion. "
                     "For the isolated PNGs, build a COHESIVE SET across COMPLETELY DIFFERENT physical hero objects "
-                    "(matching luxury craft quality & rich dark/jewel-tone contrast, never repeating the same object silhouette)."
+                    "(shared palette and lighting, mixing simple everyday objects with crafted pieces, never repeating the same object silhouette)."
                 )
 
                 data, p_used = self.llm.generate_json_text(
@@ -1463,7 +1516,10 @@ class HighDemandResearcher:
                         if not isinstance(item, dict) or not item.get("prompt"):
                             continue
                         a_type = str(item.get("asset_type", "")).strip().lower()
-                        if a_type not in ("scene", "isolated", "video"):
+                        if a_type in DESIGN_FORMATS:
+                            item.setdefault("design_format", a_type)
+                            a_type = "design"
+                        if a_type not in ("scene", "isolated", "video", "design"):
                             continue
                         raw_prompt = str(item["prompt"]).strip()
                         subject = str(item.get("subject") or ev_name).strip()
@@ -1530,6 +1586,24 @@ class HighDemandResearcher:
                             ev_isolated.append(entry)
                             session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "isolated"))
 
+                        elif a_type == "design":
+                            fmt = str(item.get("design_format", "")).strip().lower()
+                            if fmt not in DESIGN_FORMATS or len(ev_design) >= design_per_event:
+                                continue
+                            if sum(1 for x in ev_design if x["design_format"] == fmt) >= wanted_formats.count(fmt):
+                                continue
+                            if history.is_duplicate(subject, ev_name, raw_prompt, f"design:{fmt}", extra_pool=session_entries):
+                                continue
+                            entry = _make_design_entry(fmt, subject, raw_prompt)
+                            llm_issues = validate_single_prompt(entry)
+                            if llm_issues:
+                                log_callback(
+                                    f"   ⚠️ Skipped non-compliant LLM {fmt} '{subject}' ({', '.join(llm_issues)})"
+                                )
+                                continue
+                            ev_design.append(entry)
+                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, f"design:{fmt}"))
+
                         else:
                             if len(ev_video) >= per_type_count:
                                 continue
@@ -1585,7 +1659,8 @@ class HighDemandResearcher:
                     if len(ev_scene) >= per_type_count:
                         break
                     seed_subj = scene_seeds[s_idx % len(scene_seeds)]
-                    v_code, v_text = SCENE_VARIANTS[(s_idx + rotation_seed) % len(SCENE_VARIANTS)]
+                    seed_variants = scene_variants_for(seed_subj)
+                    v_code, v_text = seed_variants[(s_idx + rotation_seed) % len(seed_variants)]
                     raw_p = build_offline_scene_prompt(seed_subj, v_text)
                     v_key = f"ev:{ev['event_id']}:scene:{s_idx % len(scene_seeds)}:{v_code}"
                     if not allow_fallback_repeat and history.is_duplicate(
@@ -1689,6 +1764,41 @@ class HighDemandResearcher:
                         history.make_entry(vs["subject"], ev_name, raw_p, f"video:{vcat}", variant_key=v_key)
                     )
 
+            # 4) Design-resource slots (overlay / texture / banner / decor PNG / icon) from event seeds
+            if design_per_event:
+                d_seeds = design_seeds_for_event(ev)
+                for slot_idx, fmt in enumerate(wanted_formats):
+                    have = sum(1 for x in ev_design if x["design_format"] == fmt)
+                    need = wanted_formats[: slot_idx + 1].count(fmt)
+                    if have >= need:
+                        continue
+                    options = list(d_seeds.get(fmt) or [])
+                    if not options:
+                        continue
+                    picked: Optional[Tuple[str, str, str]] = None
+                    fallback: Optional[Tuple[str, str, str]] = None
+                    for o_idx in range(len(options)):
+                        subj = options[(o_idx + rotation_seed + have) % len(options)]
+                        if any(x["subject"] == subj for x in ev_design):
+                            continue
+                        prompt_text = build_design_prompt(fmt, subj, style_index=rotation_seed + slot_idx + o_idx)
+                        v_key = f"ev:{ev['event_id']}:design:{fmt}:{options.index(subj)}"
+                        if fallback is None:
+                            fallback = (subj, prompt_text, v_key)
+                        if not history.is_duplicate(
+                            subj, ev_name, prompt_text, f"design:{fmt}", variant_key=v_key, extra_pool=session_entries
+                        ):
+                            picked = (subj, prompt_text, v_key)
+                            break
+                    choice = picked or fallback
+                    if choice is None:
+                        continue
+                    subj, prompt_text, v_key = choice
+                    ev_design.append(_make_design_entry(fmt, subj, prompt_text))
+                    session_entries.append(
+                        history.make_entry(subj, ev_name, prompt_text, f"design:{fmt}", variant_key=v_key)
+                    )
+
             event_history.record(ev["event_id"], ev_name)
             ev_bundle = {
                 "event_id": ev["event_id"],
@@ -1700,11 +1810,13 @@ class HighDemandResearcher:
                 "scene": ev_scene,
                 "isolated": ev_isolated,
                 "video": ev_video,
+                "design": ev_design,
             }
             events_out.append(ev_bundle)
             all_prompts.extend(ev_scene)
             all_prompts.extend(ev_isolated)
             all_prompts.extend(ev_video)
+            all_prompts.extend(ev_design)
 
         for hist_entry in session_entries:
             history.add(hist_entry)
@@ -1723,6 +1835,7 @@ class HighDemandResearcher:
         scene_txt_path = output_dir / f"prompts_scene_jpg_{ts}.txt"
         isolated_txt_path = output_dir / f"prompts_isolated_png_{ts}.txt"
         video_txt_path = output_dir / f"prompts_video_mov_{ts}.txt"
+        design_txt_path = output_dir / f"prompts_design_assets_{ts}.txt"
         json_path = output_dir / f"prompts_{ts}.json"
 
         scene_list = [p for p in all_prompts if p.get("asset_type") == "scene"]
@@ -1778,6 +1891,16 @@ class HighDemandResearcher:
             event_history_count=len(event_history.entries),
             event_cooldown_days=event_cooldown_days,
         )
+        design_list = [p for p in all_prompts if p.get("design_format")]
+        if design_list:
+            self._write_design_assets_txt(
+                txt_path=design_txt_path,
+                events_out=events_out,
+                window_label=window_label,
+                horizon_min=horizon_days_min,
+                horizon_max=horizon_days_max,
+                provider=provider_label,
+            )
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(
                 {
@@ -1796,6 +1919,7 @@ class HighDemandResearcher:
                         "scene_jpg": str(scene_txt_path),
                         "isolated_png": str(isolated_txt_path),
                         "video_mov": str(video_txt_path),
+                        "design_assets": str(design_txt_path) if design_list else "",
                     },
                     "events": events_out,
                     "prompts": all_prompts,
@@ -1808,6 +1932,8 @@ class HighDemandResearcher:
         log_callback(f"\n📝 [1/3] Scene JPG Prompts (Gemini)       : {scene_txt_path}")
         log_callback(f"📝 [2/3] Isolated PNG Prompts (Google Flow): {isolated_txt_path}")
         log_callback(f"🎬 [3/3] Video MOV Prompts (Google Flow)   : {video_txt_path}")
+        if design_list:
+            log_callback(f"🎨 [+] Design Assets (overlay/texture/banner/decor/icon): {design_txt_path}")
         log_callback(f"📦 Structured JSON Backup                  : {json_path}")
         log_callback(f"🛡️  Event Rotation Memory                   : {event_history.path} ({len(event_history.entries)} tracked)")
 
@@ -1822,13 +1948,73 @@ class HighDemandResearcher:
             "scene_txt_path": scene_txt_path,
             "isolated_txt_path": isolated_txt_path,
             "video_txt_path": video_txt_path,
-            "txt_paths": [scene_txt_path, isolated_txt_path, video_txt_path],
+            "design_txt_path": design_txt_path if design_list else None,
+            "txt_paths": [scene_txt_path, isolated_txt_path, video_txt_path] + ([design_txt_path] if design_list else []),
             "json_path": json_path,
             "history_path": history.path,
             "event_history_path": event_history.path,
             "validation_report": validation_report,
             "prompts": all_prompts,
         }
+
+    @staticmethod
+    def _write_design_assets_txt(
+        txt_path: Path,
+        events_out: List[Dict[str, Any]],
+        window_label: str,
+        horizon_min: int,
+        horizon_max: int,
+        provider: str,
+    ):
+        total = sum(len(e.get("design", [])) for e in events_out)
+        lines = [
+            "======================================================================",
+            " FILE 4/4: DESIGN RESOURCE ASSETS — OVERLAY / TEXTURE / BANNER / DECOR PNG / ICON",
+            f" Generated     : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f" Buyer Window  : {window_label} (H-{horizon_min} to H-{horizon_max})",
+            f" Total Prompts : {total} Design Prompts",
+            f" Engine        : {provider}",
+            "======================================================================",
+            "",
+            "WORKFLOW PER FORMAT:",
+            " OVERLAY  (.jpg, 16:9) -> Gemini. Background hitam pekat #000000 (untuk blend Screen).",
+            f"          Simpan ke <event>{FX_FOLDER_SUFFIX}/raw/ (Step 2 tidak akan menolak grain/bokeh di folder *{FX_FOLDER_SUFFIX}).",
+            f" TEXTURE  (.jpg, 1:1)  -> Gemini. Seamless/tileable. Simpan ke <event>{FX_FOLDER_SUFFIX}/raw/.",
+            " BANNER   (.jpg, 16:9) -> Gemini. Area kosong besar untuk teks. Simpan ke <event>/raw/.",
+            " DECOR    (.png, 3:2 atau 1:1) -> Google Flow Image. Latar #FFFFFF, Step 2 jadikan PNG transparan.",
+            " ICON     (.png, 1:1)  -> Google Flow Image. Latar #FFFFFF, Step 2 jadikan PNG transparan.",
+            "          Opsional: Illustrator > Image Trace > simpan EPS/SVG untuk dijual sebagai vektor (upload manual).",
+            " Saat upload: centang 'Created using generative AI tools'.",
+            "",
+        ]
+        for ev_num, ev in enumerate(events_out, start=1):
+            items = ev.get("design", [])
+            if not items:
+                continue
+            lines.extend([
+                "######################################################################",
+                f" EVENT {ev_num}: {ev['name'].upper()} ({len(items)} Design Assets)",
+                f" Category: {ev['category']} | Buyers: {ev['buyer']}",
+                "######################################################################",
+                "",
+            ])
+            for i, p in enumerate(items, start=1):
+                lines.extend([
+                    f"[D{i:02d}] {p['design_format'].upper()} — {p['subject']}",
+                    f"Format        : {p.get('design_label', '')}",
+                    f"Tool          : {p.get('tool', '')} | Aspect Ratio: {p.get('aspect_ratio', '')}",
+                    f"Batch Folder  : {p.get('folder_slug', '')}/raw/",
+                    f"Suggested File: {p.get('suggested_filename', '')}",
+                    f"Buyer Use     : {p.get('usage', '')}",
+                    "PROMPT (COPY BELOW):",
+                    str(p.get("prompt", "")).strip(),
+                    f"NEGATIVE PROMPT / AVOID: {p.get('negative_prompt', '')}",
+                    f"KEYWORD HINTS : {', '.join(p.get('extra_keywords', []))}",
+                    "----------------------------------------------------------------------",
+                    "",
+                ])
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
 
     @staticmethod
     def _write_unified_event_txt(
