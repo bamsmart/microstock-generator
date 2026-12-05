@@ -151,7 +151,7 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             launchers = [
                 (
                     base_dir / "Step1_Research_Prompts.bat",
-                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --research-all %*\n',
+                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --research-all --director %*\n',
                     False,
                 ),
                 (
@@ -174,7 +174,7 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             launchers = [
                 (
                     base_dir / "Step1_Research_Prompts.sh",
-                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research-all "$@"\n',
+                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research-all --director "$@"\n',
                     True,
                 ),
                 (
@@ -386,6 +386,31 @@ def run_research_all_step(
         f"Unified JSON             : {result['json_path']}",
     ])
     return result
+
+
+def run_director_step(config, files: List[Path]) -> Dict[str, Any]:
+    """Adobe Stock AI Director pass via Claude Code CLI (subscription only, never API billing)."""
+    from src.pipeline.stock_director import run_director
+
+    run_logger = RunLogger(config.logs_dir, run_name="director")
+    run = run_director(
+        files,
+        model=config.director_model,
+        claude_bin=config.director_claude_bin,
+        timeout_sec=config.director_timeout_sec,
+        effort=config.director_effort,
+        log=run_logger.log,
+    )
+    done = [r for r in run.results if r.ok]
+    lines = [
+        "Mode            : ADOBE STOCK AI DIRECTOR (Claude Code, langganan)",
+        f"Status          : {'OK' if run.ok else 'BERHENTI'} - {run.message}",
+        f"Files refined   : {len(done)}/{len(files)}",
+    ]
+    for r in run.results:
+        lines.append(f"  {'OK ' if r.ok else '-- '} {r.source.name} -> {r.output.name if r.output else r.message}")
+    run_logger.write_summary(lines)
+    return {"ok": run.ok, "message": run.message, "results": run.results}
 
 
 def run_upload_step(config, dry_run: bool = False, staggered: Optional[bool] = None, max_per_day: Optional[int] = None):
@@ -724,6 +749,25 @@ def main():
         help="Design-resource prompts per event in --research-all: overlay, texture, banner, decor PNG, icon (default: 5, 0 = off)"
     )
     parser.add_argument(
+        "--director",
+        dest="director",
+        action="store_true",
+        default=None,
+        help="After --research-all, refine the prompt .txt files with the Adobe Stock AI Director (Claude Opus via Claude Code subscription)"
+    )
+    parser.add_argument(
+        "--no-director",
+        dest="director",
+        action="store_false",
+        help="Disable the AI Director pass even if director.enabled is true in config.yaml"
+    )
+    parser.add_argument(
+        "--director-files",
+        nargs="+",
+        default=None,
+        help="Run only the AI Director on existing prompt .txt files (writes <file>_director.txt)"
+    )
+    parser.add_argument(
         "--niche",
         type=str,
         default=None,
@@ -954,8 +998,13 @@ def main():
         generate_portfolio_report(config.base_dir, custom_output=config.output_dir, log_callback=print)
         return
 
+    if args.director_files:
+        print_banner()
+        run_director_step(config, [Path(f).expanduser().resolve() for f in args.director_files])
+        return
+
     if args.research_all:
-        run_research_all_step(
+        result = run_research_all_step(
             config,
             events_count=args.events,
             per_type_count=args.per_type,
@@ -963,6 +1012,13 @@ def main():
             video_category=args.video_category,
             design_per_event=args.design,
         )
+        use_director = config.director_enabled if args.director is None else args.director
+        if use_director:
+            files = [
+                Path(result[k]) for k in ("scene_txt_path", "isolated_txt_path", "video_txt_path", "design_txt_path")
+                if result.get(k)
+            ]
+            run_director_step(config, files)
         return
 
     if args.research:

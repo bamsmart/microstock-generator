@@ -76,11 +76,11 @@ def _upgrade_isolated_prompt(prompt: str) -> Tuple[str, List[str]]:
 
     if _SOFTBOX_PAT.search(out):
         out = _SOFTBOX_PAT.sub(
-            ", even shadowless high-key commercial lighting with clean edge separation, "
+            ", soft even diffused studio lighting with gentle natural shading, correct exposure, clean edge separation, "
             "no studio sweep floor, no backdrop falloff",
             out,
         )
-        notes.append("Replaced 'softbox' with shadowless high-key lighting (anti-vignette)")
+        notes.append("Replaced 'softbox' with soft even diffused lighting (anti-vignette)")
 
     if "no contact shadow" not in out.lower() and "no cast shadows" in out.lower():
         out = re.sub(

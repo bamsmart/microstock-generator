@@ -170,6 +170,12 @@ _TREND_NOISE_PAT = re.compile(
 )
 
 # Official Adobe Stock 2026/2027 High-Demand Creative Trends married with proven Winning PNG DNA
+# Anti "Quality Issues" reject tips (exposure, soft focus, excessive filtering, artifacts/noise).
+# 1K (1024 px) AI images upscaled 4x get invented "painted" texture -> main reject cause.
+QUALITY_TIP_1 = " QUALITY (anti-reject): Use the highest-resolution model/download available (Gemini: Nano Banana Pro"
+QUALITY_TIP_2 = "    'Download full size' 2K+; Flow: download 2K/4K). 1K images need 4x upscaling and get rejected."
+QUALITY_TIP_3 = "    Zoom to 100-200% before saving; regenerate if textures look smeared, waxy, plastic or noisy."
+
 ADOBE_HIGH_DEMAND_TRENDS_LINE = (
     "ADOBE STOCK HIGH-DEMAND CREATIVE TRENDS (2026/2027) x WINNING ISOLATED PNG DNA: "
     "ROTATE styles across the set instead of forcing one look: "
@@ -352,8 +358,9 @@ class HighDemandResearcher:
                 "watercolor bleed, glitter, confetti, white/cream/ivory objects, OR pale pastel/smooth sugar-cookie subjects (they cause low Laplacian blur & gray studio vignettes).\n"
                 "   - NEVER use 'softbox' or 'studio sweep' (they trigger gray floor gradients). MUST specify: 'isolated on a flat pure solid white "
                 "background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette, richly colored solid opaque "
-                "subject with crisp tactile micro-texture and high tonal contrast against #FFFFFF, even shadowless high-key commercial lighting with clean "
-                "edge separation, no studio sweep floor, no backdrop falloff, shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus, "
+                "subject with true-to-life color and natural unretouched material detail, soft even diffused studio lighting with gentle natural shading, "
+                "correct exposure with no blown highlights, clean edge separation, no studio sweep floor, no backdrop falloff, shot with a 100mm lens at f/11 "
+                "with the whole object in natural sharp focus edge-to-edge (not oversharpened, no plastic CGI render look), "
                 "centered full uncropped silhouette with 12% clean pure-white margin on all sides, no drop shadows, no cast shadows, no contact shadow, "
                 "no floor reflection, clean noise-free surfaces, no grain, no floating particles, no props, no text, no logos, no watermarks'.\n"
                 "Respond ONLY in valid JSON with key 'prompts' containing a list of objects:\n"
@@ -653,6 +660,9 @@ class HighDemandResearcher:
             " 2. Save generated images into: ~/Desktop/microstock_generator/<folder_slug>/raw/",
             "    (Any download filename is fine — Step 2 auto-converts to sRGB .jpg & renames to Suggested File.)",
             " 3. Run Step 2 (Step2_Process_And_Metadata.command) for QC + Upscale + SEO + CSV.",
+            QUALITY_TIP_1,
+            QUALITY_TIP_2,
+            QUALITY_TIP_3,
             "",
         ])
 
@@ -739,6 +749,9 @@ class HighDemandResearcher:
             " 3. Save downloaded images into: ~/Desktop/microstock_generator/<folder_slug>/raw/",
             " 4. Step 2 automatically flattens white matte (>250 -> #FFFFFF), removes background",
             "    via BiRefNet + PyMatting anti-halo, embeds sRGB ICC, and renames to Suggested File (.png).",
+            QUALITY_TIP_1,
+            QUALITY_TIP_2,
+            QUALITY_TIP_3,
             "",
         ])
 
@@ -927,7 +940,7 @@ class HighDemandResearcher:
         if isolated:
             lines.append("######################################################################")
             lines.append(f" PART B: EDGE-SAFE ISOLATED TRANSPARENT PNGs ({len(isolated)} Prompts | Aspect Ratio 1:1)")
-            lines.append(" TIP: Solid opaque high-contrast subjects on #FFFFFF with f/11 sharp focus")
+            lines.append(" TIP: Solid opaque, true-to-life colored subjects on #FFFFFF with f/11 natural sharp focus")
             lines.append("      minimize halos, soft edges, and pixel gaps on Adobe Stock.")
             lines.append("######################################################################")
             lines.append("")
@@ -1458,8 +1471,8 @@ class HighDemandResearcher:
                     f"{ADOBE_HIGH_DEMAND_TRENDS_LINE} "
                     "Solid OPAQUE clearly recognizable object with saturated medium-to-dark color (simple everyday OR crafted — rotate styles) "
                     "(NO glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel/smooth sugar cookies); "
-                    "flat pure solid '#FFFFFF' digital white canvas, zero gradient/gray tint/vignette, even shadowless high-key lighting (NEVER 'softbox' or 'studio sweep'), "
-                    "100mm macro f/11 razor-sharp edge-to-edge focus, centered with 12% margin, no drop/cast/contact shadows.\n"
+                    "flat pure solid '#FFFFFF' digital white canvas, zero gradient/gray tint/vignette, soft even diffused lighting with gentle natural shading and correct exposure (NEVER 'softbox' or 'studio sweep'), "
+                    "100mm lens f/11 natural sharp focus edge-to-edge (never 'razor-sharp', 'hyper-detailed', 'micro-texture', 'high contrast' — they cause over-processed rejects), centered with 12% margin, no drop/cast/contact shadows.\n"
                     "5. VIDEO (Google Flow / Veo): Smooth steady camera (locked tripod, ultra-slow dolly, gentle pan, steady aerial), "
                     "never whip pan/shaky/fast cuts; keep t=5.0s thumbnail frame sharp and clear. If vfx_overlay, use solid '#000000' black background.\n"
                     "6. DESIGN RESOURCES (asset_type 'design', set design_format): designer raw materials that sell steadily. "
@@ -1977,14 +1990,17 @@ class HighDemandResearcher:
             "======================================================================",
             "",
             "WORKFLOW PER FORMAT:",
-            " OVERLAY  (.jpg, 16:9) -> Gemini. Background hitam pekat #000000 (untuk blend Screen).",
-            f"          Simpan ke <event>{FX_FOLDER_SUFFIX}/raw/ (Step 2 tidak akan menolak grain/bokeh di folder *{FX_FOLDER_SUFFIX}).",
-            f" TEXTURE  (.jpg, 1:1)  -> Gemini. Seamless/tileable. Simpan ke <event>{FX_FOLDER_SUFFIX}/raw/.",
-            " BANNER   (.jpg, 16:9) -> Gemini. Area kosong besar untuk teks. Simpan ke <event>/raw/.",
-            " DECOR    (.png, 3:2 atau 1:1) -> Google Flow Image. Latar #FFFFFF, Step 2 jadikan PNG transparan.",
-            " ICON     (.png, 1:1)  -> Google Flow Image. Latar #FFFFFF, Step 2 jadikan PNG transparan.",
-            "          Opsional: Illustrator > Image Trace > simpan EPS/SVG untuk dijual sebagai vektor (upload manual).",
-            " Saat upload: centang 'Created using generative AI tools'.",
+            " OVERLAY  (.jpg, 16:9) -> Gemini. Solid pure black #000000 background (for Screen blend).",
+            f"          Save to <event>{FX_FOLDER_SUFFIX}/raw/ (Step 2 will not reject grain/bokeh in *{FX_FOLDER_SUFFIX} folders).",
+            f" TEXTURE  (.jpg, 1:1)  -> Gemini. Seamless/tileable. Save to <event>{FX_FOLDER_SUFFIX}/raw/.",
+            " BANNER   (.jpg, 16:9) -> Gemini. Large empty area for text. Save to <event>/raw/.",
+            " DECOR    (.png, 3:2 or 1:1) -> Google Flow Image. #FFFFFF background, Step 2 turns it into a transparent PNG.",
+            " ICON     (.png, 1:1)  -> Google Flow Image. #FFFFFF background, Step 2 turns it into a transparent PNG.",
+            "          Optional: Illustrator > Image Trace > save EPS/SVG to sell as a vector (manual upload).",
+            " On upload: tick 'Created using generative AI tools'.",
+            QUALITY_TIP_1,
+            QUALITY_TIP_2,
+            QUALITY_TIP_3,
             "",
         ]
         for ev_num, ev in enumerate(events_out, start=1):

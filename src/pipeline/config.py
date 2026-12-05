@@ -62,16 +62,16 @@ class PipelineConfig:
 
     # Upscaling
     upscale_scale: int = 4
-    skip_upscale_if_above_mp: float = 12.0
-    target_max_megapixels: float = 20.0
+    skip_upscale_if_above_mp: float = 4.0
+    target_max_megapixels: float = 9.0
     upscale_timeout_per_image_sec: int = 600
-    pre_upscale_sharpen_enabled: bool = True
+    pre_upscale_sharpen_enabled: bool = False
     pre_upscale_sharpen_laplacian_threshold: float = 300.0
     pre_upscale_sharpen_radius: float = 1.0
     pre_upscale_sharpen_amount: float = 0.5
-    model_isolated: str = "ultramix-balanced-4x"
+    model_isolated: str = "high-fidelity-4x"
     model_scene: str = "high-fidelity-4x"
-    model_fallback: str = "ultramix-balanced-4x"
+    model_fallback: str = "high-fidelity-4x"
 
     # Segmentation & Postprocessing (PNG)
     remove_bg: bool = True               # Optional background removal toggle
@@ -164,6 +164,13 @@ class PipelineConfig:
     research_event_cooldown_days: int = 45
     research_event_horizon_min_days: int = 45
     research_event_horizon_max_days: int = 150
+
+    # Adobe Stock AI Director (Claude Code CLI, subscription-only billing)
+    director_enabled: bool = False
+    director_model: str = "claude-opus-5-5"
+    director_timeout_sec: int = 900
+    director_effort: Optional[str] = None
+    director_claude_bin: Optional[str] = None
 
     # Step 5: Adobe Stock SFTP Upload
     sftp_host: str = "sftp.contributor.adobestock.com"
@@ -271,7 +278,7 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.pre_upscale_sharpen_radius = float(upsc.get("pre_upscale_sharpen_radius", cfg.pre_upscale_sharpen_radius))
     cfg.pre_upscale_sharpen_amount = float(upsc.get("pre_upscale_sharpen_amount", cfg.pre_upscale_sharpen_amount))
     models = upsc.get("models", {})
-    cfg.model_isolated = models.get("isolated", "ultramix-balanced-4x")
+    cfg.model_isolated = models.get("isolated", "high-fidelity-4x")
     cfg.model_scene = models.get("scene", cfg.model_scene)
     cfg.model_fallback = models.get("fallback", cfg.model_fallback)
 
@@ -373,6 +380,13 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.research_event_cooldown_days = int(res_cfg.get("event_cooldown_days", cfg.research_event_cooldown_days))
     cfg.research_event_horizon_min_days = int(res_cfg.get("event_horizon_min_days", cfg.research_event_horizon_min_days))
     cfg.research_event_horizon_max_days = int(res_cfg.get("event_horizon_max_days", cfg.research_event_horizon_max_days))
+
+    dir_cfg = data.get("director", {}) or {}
+    cfg.director_enabled = bool(dir_cfg.get("enabled", cfg.director_enabled))
+    cfg.director_model = str(dir_cfg.get("model", cfg.director_model) or cfg.director_model)
+    cfg.director_timeout_sec = int(dir_cfg.get("timeout_sec", cfg.director_timeout_sec))
+    cfg.director_effort = dir_cfg.get("effort", cfg.director_effort) or None
+    cfg.director_claude_bin = dir_cfg.get("claude_bin", cfg.director_claude_bin) or None
 
     log_cfg = data.get("logging", {})
     if "logs_dir" in log_cfg and log_cfg["logs_dir"]:

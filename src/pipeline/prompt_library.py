@@ -20,12 +20,12 @@ from typing import Any, Dict, List, Optional, Tuple
 ISOLATED_RECIPE_PARTS: List[Tuple[Tuple[str, ...], str]] = [
     (("#ffffff", "white background"), "isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette"),
     (("zero gradient", "no gradient"), "evenly lit uniform pure white #FFFFFF backdrop with zero studio sweep floor and zero backdrop falloff"),
-    (("opaque",), "richly colored solid opaque subject with crisp tactile micro-texture, sharp dark-edged silhouette, and high tonal contrast against #FFFFFF"),
-    (("high-key", "shadowless", "edge separation"), "even shadowless high-key commercial lighting with clean edge separation"),
-    (("f/11", "edge-to-edge"), "shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus across every surface detail, zero depth-of-field blur"),
+    (("opaque",), "solid opaque subject with true-to-life color and natural, unretouched material detail, clearly defined silhouette that separates cleanly from the #FFFFFF"),
+    (("high-key", "shadowless", "edge separation"), "soft even diffused studio lighting with gentle natural shading that shows the form, correct exposure with no blown highlights and no crushed shadows, clean edge separation"),
+    (("f/11", "edge-to-edge"), "shot with a 100mm lens at f/11 so the whole object is in natural sharp focus edge-to-edge, true photographic detail, not oversharpened"),
     (("uncropped", "fully in frame"), "centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides"),
     (("no drop shadow", "no cast shadow"), "no drop shadows, no cast shadows, no contact shadow, no floor reflection"),
-    (("noise-free", "no grain"), "clean noise-free surfaces with crisp fine detail, no grain, no haze, no blur"),
+    (("noise-free", "no grain"), "clean noise-free photographic surfaces, realistic material texture, no grain, no haze, no blur, no plastic CGI render look"),
     (("no floating", "no loose"), "no floating particles, no loose fragments, no props"),
 ]
 
@@ -49,13 +49,14 @@ ISOLATED_EDGE_RISK_TERMS = {
 NEGATIVE_PROMPT_ISOLATED = (
     "shadow, cast shadow, drop shadow, contact shadow, studio sweep, cyclorama floor, gradient background, "
     "gray background, off-white tint, vignette, halo, fringe, soft edges, blur, depth of field, pastel washout, "
-    "noise, grain, jpeg artifacts, cropped, cut off, out of frame, props, text, letters, logo, watermark, "
+    "noise, grain, jpeg artifacts, oversharpened, over-processed, plastic CGI render, waxy smeared texture, blown highlights, cropped, cut off, out of frame, props, text, letters, logo, watermark, "
     "glass, film, cellophane, transparency, smoke, steam, fur, hair strands, floating particles, reflection"
 )
 
 NEGATIVE_PROMPT_SCENE = (
     "text, letters, logo, watermark, signature, people faces, hands, distorted anatomy, motion blur, "
-    "out-of-focus main subject, noise, grain, jpeg artifacts, oversaturated, overprocessed, plastic look, "
+    "out-of-focus main subject, noise, grain, jpeg artifacts, oversaturated, overprocessed, oversharpened, over-processed, plastic look, "
+    "waxy smeared texture, blown highlights, crushed shadows, "
     "cluttered composition, cropped subject"
 )
 
@@ -398,12 +399,12 @@ def build_offline_isolated_prompt(subject: str, view: str) -> str:
     return (
         f"Commercial studio cutout photograph of a {subject}, {view}, "
         "isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette, "
-        "richly colored solid opaque subject with crisp tactile micro-texture, sharp dark-edged silhouette, and high tonal contrast against #FFFFFF, "
-        "even shadowless high-key commercial lighting with clean edge separation, no studio sweep floor, no backdrop falloff, "
-        "shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus across every surface detail, zero depth-of-field blur, "
+        "solid opaque subject with true-to-life color and natural, unretouched material detail, clearly defined silhouette that separates cleanly from the #FFFFFF, "
+        "soft even diffused studio lighting with gentle natural shading that shows the form, correct exposure with no blown highlights and no crushed shadows, clean edge separation, no studio sweep floor, no backdrop falloff, "
+        "shot with a 100mm lens at f/11 so the whole object is in natural sharp focus edge-to-edge, true photographic detail, not oversharpened, "
         "centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides, "
-        "no drop shadows, no cast shadows, no contact shadow, no floor reflection, clean noise-free surfaces with crisp fine detail, "
-        "no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks"
+        "no drop shadows, no cast shadows, no contact shadow, no floor reflection, clean noise-free photographic surfaces, "
+        "no plastic CGI render look, no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks"
     )
 
 

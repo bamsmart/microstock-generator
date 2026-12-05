@@ -56,7 +56,7 @@ def test_config_loading():
     assert cfg.min_megapixels == 4.0
     assert cfg.max_file_size_mb == 45.0
     assert cfg.max_filename_chars == 30
-    assert cfg.model_isolated == "ultramix-balanced-4x"
+    assert cfg.model_isolated == "high-fidelity-4x"
     assert cfg.model_scene == "high-fidelity-4x"
     assert cfg.bg_model == "birefnet-general-lite"
 

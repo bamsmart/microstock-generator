@@ -28,17 +28,17 @@ generation:
 upscaling:
   scale: 4
   skip_upscale: false                 # Set true to bypass upscaling if images already exceed 4 MP
-  skip_upscale_if_above_mp: 12.0      # Smart Adaptive: skip 4x AI upscale when raw input is already >= 12 MP
-  target_max_megapixels: 20.0         # Supersampling cap (16-20 MP sweet spot -> crisp 100% zoom & -75% RAM)
+  skip_upscale_if_above_mp: 4.0       # Native >= 4 MP (e.g. Gemini/Flow 2K download) is NOT AI-upscaled (GAN upscaling invents texture -> Adobe "Quality Issues")
+  target_max_megapixels: 9.0          # Lanczos down to ~9 MP after 4x upscale: hides GAN texture at 100% zoom, still >4 MP after tight crop
   upscale_timeout_per_image_sec: 600  # Inactivity/stall timeout in sec (resets automatically while Upscayl progresses; 0=off)
-  pre_upscale_sharpen_enabled: true   # Apply gentle Unsharp Mask before Upscayl when Laplacian variance < threshold
+  pre_upscale_sharpen_enabled: false  # OFF: sharpening before AI upscale amplifies artifacts ("excessive filtering" rejects)
   pre_upscale_sharpen_laplacian_threshold: 300.0
   pre_upscale_sharpen_radius: 1.0
   pre_upscale_sharpen_amount: 0.5
   models:
-    isolated: "ultramix-balanced-4x"  # Balanced realism & crisp edges (no plastic texture)
+    isolated: "high-fidelity-4x"      # Most faithful model; ultramix/standard/remacri invent crosshatch & waxy texture
     scene: "high-fidelity-4x"         # Optimal for photorealistic scenes & textures
-    fallback: "ultramix-balanced-4x"
+    fallback: "high-fidelity-4x"
 
 segmentation:
   # Background removal for Isolated PNGs
@@ -132,6 +132,18 @@ research:
   event_cooldown_days: 45            # Days before a Global Event can rotate back in
   event_horizon_min_days: 45         # Forward window start for Global Event rotation
   event_horizon_max_days: 150        # Forward window end for Global Event rotation
+
+director:
+  # Adobe Stock AI Director: refine Step 1 prompt .txt with Claude Opus via the local
+  # Claude Code CLI ('claude -p') logged in with your Claude SUBSCRIPTION (Pro/Max).
+  # Never uses ANTHROPIC_API_KEY (it is stripped from the subprocess); stops if the
+  # CLI is not on a claude.ai subscription login or the answer is not Opus >= 5.5.
+  # Output: <file>_director.txt next to the original (original is kept).
+  enabled: false                     # true = run automatically after Step 1 (--research-all)
+  model: "claude-opus-5-5"           # minimum Opus 5.5
+  timeout_sec: 900                   # per prompt file
+  effort: null                       # optional: low | medium | high | xhigh | max
+  claude_bin: null                   # null = auto-detect 'claude' on PATH
 
 logging:
   logs_dir: "logs"                   # Plain-text (.txt) run logs (no Telegram)

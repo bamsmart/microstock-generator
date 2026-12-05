@@ -44,7 +44,7 @@ DESIGN_FORMATS: Dict[str, Dict[str, Any]] = {
             "overlay", "screen blend", "black background", "photo overlay", "effect", "particles",
             "design element", "backdrop", "layer", "compositing",
         ],
-        "usage": "Desainer menaruh file ini di atas foto dengan blend mode Screen; hitam jadi transparan.",
+        "usage": "Designers place this over a photo with Screen blend mode; the black becomes transparent.",
     },
     "texture": {
         "label": "Seamless Texture (.jpg, tileable)",
@@ -61,7 +61,7 @@ DESIGN_FORMATS: Dict[str, Dict[str, Any]] = {
             "texture", "seamless", "tileable", "pattern", "background", "surface", "backdrop",
             "material", "abstract", "wallpaper",
         ],
-        "usage": "Dipakai sebagai background, fill, atau overlay tekstur di Photoshop/Canva.",
+        "usage": "Used as a background, fill, or texture overlay in Photoshop/Canva.",
     },
     "banner_bg": {
         "label": "Wide Banner Background (.jpg, copy space)",
@@ -78,7 +78,7 @@ DESIGN_FORMATS: Dict[str, Dict[str, Any]] = {
             "banner", "background", "copy space", "web banner", "header", "backdrop", "template",
             "advertising", "promotion", "wide",
         ],
-        "usage": "Header website, banner promo, dan social ads; area kosong dipakai untuk teks.",
+        "usage": "Website headers, promo banners, and social ads; the empty area holds the text.",
     },
     "decor_png": {
         "label": "Decorative Composition (.png transparent)",
@@ -96,7 +96,7 @@ DESIGN_FORMATS: Dict[str, Dict[str, Any]] = {
             "isolated", "transparent background", "png", "decoration", "design element", "border",
             "frame", "cut out", "ornament", "arrangement",
         ],
-        "usage": "Border kartu ucapan, hiasan poster, frame undangan; langsung tempel tanpa hapus background.",
+        "usage": "Greeting card borders, poster decoration, invitation frames; drop in directly with no background removal.",
     },
     "vector_icon": {
         "label": "Simple Icon / Doodle (.png transparent, trace-ready)",
@@ -113,7 +113,7 @@ DESIGN_FORMATS: Dict[str, Dict[str, Any]] = {
             "icon", "symbol", "flat design", "illustration", "simple", "sign", "graphic", "isolated",
             "clip art", "design element",
         ],
-        "usage": "Icon untuk app, web, presentasi, sticker. Trace di Illustrator (Image Trace) bila mau dijual sebagai vektor EPS/SVG.",
+        "usage": "Icon for apps, web, presentations, stickers. Trace in Illustrator (Image Trace) to sell as an EPS/SVG vector.",
     },
 }
 
@@ -165,8 +165,9 @@ def build_design_prompt(fmt: str, subject: str, style_index: int = 0) -> str:
         return (
             f"Decorative arrangement of {subject}, all elements overlapping into one connected cluster with no separated floating pieces, "
             "isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient and zero vignette, "
-            "richly colored elements with crisp well-defined edges and high contrast against the white, "
-            "even shadowless high-key lighting, sharp focus throughout, "
+            "true-to-life colored elements with clearly defined edges that separate cleanly from the white, "
+            "soft even diffused lighting with gentle natural shading and correct exposure, natural sharp focus throughout, "
+            "realistic unretouched material detail, no plastic CGI render look, "
             "no drop shadows, no cast shadows, no glitter, no snow dust, no text, no logos, no watermarks, "
             f"{ratio}"
         )

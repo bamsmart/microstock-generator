@@ -1034,10 +1034,15 @@ class PipelineCoordinator:
                 self.log(f"  ⏭️  Raw already {raw_mp:.2f} MP (>= {skip_above_mp:.1f} MP) — skipping 4x upscale: {img.name}")
                 shutil.copy2(img, upscaled_folder / img.name)
             else:
+                if 0 < raw_mp < 2.0:
+                    self.log(
+                        f"  ⚠️ LOW-RES SOURCE {raw_mp:.2f} MP: {img.name} needs 4x AI upscaling (main cause of Adobe "
+                        "'Quality Issues' rejects). Prefer re-downloading at 2K/full size from Gemini/Flow."
+                    )
                 imgs_needing_upscale.append(img)
 
         if not imgs_needing_upscale:
-            self.log("\n[3/5] No images require Upscayl 4x (all reused or already >= 12 MP)...")
+            self.log(f"\n[3/5] No images require Upscayl 4x (all reused or already >= {skip_above_mp:.1f} MP)...")
         elif not can_upscale:
             if self.config.skip_upscale:
                 self.log("\n[3/5] Upscaling skipped (--skip-upscale). Passing images directly to post-processing...")

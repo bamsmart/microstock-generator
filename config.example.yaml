@@ -38,7 +38,7 @@ upscaling:
   models:
     isolated: "ultramix-balanced-4x"
     scene: "high-fidelity-4x"
-    fallback: "ultramix-balanced-4x"
+    fallback: "high-fidelity-4x"
 
 segmentation:
   remove_bg: true                     # Toggle background removal (true/false)
@@ -131,6 +131,18 @@ research:
   event_cooldown_days: 45
   event_horizon_min_days: 45
   event_horizon_max_days: 150
+
+director:
+  # Adobe Stock AI Director: refine Step 1 prompt .txt with Claude Opus via the local
+  # Claude Code CLI ('claude -p') logged in with your Claude SUBSCRIPTION (Pro/Max).
+  # Never uses ANTHROPIC_API_KEY (it is stripped from the subprocess); stops if the
+  # CLI is not on a claude.ai subscription login or the answer is not Opus >= 5.5.
+  # Output: <file>_director.txt next to the original (original is kept).
+  enabled: false                     # true = run automatically after Step 1 (--research-all)
+  model: "claude-opus-5-5"           # minimum Opus 5.5
+  timeout_sec: 900                   # per prompt file
+  effort: null                       # optional: low | medium | high | xhigh | max
+  claude_bin: null                   # null = auto-detect 'claude' on PATH
 
 logging:
   logs_dir: "logs"
