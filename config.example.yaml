@@ -81,6 +81,9 @@ validation:
   quant_max_white_bg_noise_var: 5.0
   quant_max_halo_intensity: 0.15
   quant_reject_on_critical: true
+  text_detection_enabled: true
+  text_reject: true
+  text_min_confidence: 0.5
   enable_visual_clustering: true
   max_variations_per_cluster: 3
   orb_min_good_matches: 25
@@ -100,7 +103,7 @@ metadata:
   gemini_text_model: "gemini-3.5-flash-lite"
   max_title_chars: 70
   min_keywords: 25
-  max_keywords: 50
+  max_keywords: 49
   strip_forbidden_words: true
   embed_iptc_metadata: true
   export_csv: true
@@ -180,3 +183,23 @@ video:
   default_prompt_count: 10
   horizon_min_days: 60
   horizon_max_days: 120
+
+market_signals:
+  enabled: true
+  provider: "auto"
+  filter_enabled: true
+  min_opportunity_score: 42.0
+  max_queries_per_run: 12
+  cache_ttl_hours: 24.0
+  pixabay_max_per_min: 60
+  pixabay_max_per_day: 300
+  pixabay_max_per_month: 5000
+  shutterstock_max_per_day: 15
+  shutterstock_max_per_month: 400
+  pexels_max_per_day: 500
+  pexels_max_per_month: 15000
+  apify_enabled: false
+  apify_actor: "igolaizola~adobe-stock-scraper"
+  apify_max_items: 15
+  apify_max_per_day: 3
+  apify_max_per_month: 25

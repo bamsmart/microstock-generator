@@ -68,6 +68,10 @@ flowchart TD
 - **Per-File Incremental Manifest & Prompt Auto-Naming:** SHA-256 `raw_hash` tracking in `result/manifest.json` processes only newly added files; `prompts_*.json` auto-renames random generator filenames to SEO stems (`<= 30 chars`) while strictly preserving `.jpg`/`.png`/`.mov`/`.mp4`.
 - **FFmpeg ProRes `.mov` / H.264 Video Processing:** Strips native Veo audio (`-an`), normalizes non-standard framerates (e.g. `48 -> 30 fps`), exports **Apple ProRes 422 HQ `.mov`** (`yuv422p10le`, `bt709`, default) or `h264_adobe` CBR `.mp4`, audits a 3-frame `t=5.0s` thumbnail filmstrip via Vision QC, and renders `qa_video_contact_sheet.jpg`.
 - **Staggered SFTP Upload Scheduler (`--staggered`):** Distributes uploads round-robin across batches capped at `5 files / 24h` (default) using `.upload_schedule_state.json` to prevent Adobe Stock spam/velocity flags.
+- **Adobe Stock Gen-AI Rulebook (`adobe_stock_rules.py`):** Unified compliance guard across prompts (photo & video), metadata (max `49` keywords, IP/government/fictional-character/newsworthy/AI-label stripping), style rotation (max `3` iterations per subject), niche drilling, and upscale-ratio warnings.
+- **Market Signals & Niche Filter (Zero Adobe Stock API Key Needed):** Evaluates niche demand vs. competition using free alternatives (**Pixabay API** → **Shutterstock API** → **Pexels API**, plus opt-in **Apify Adobe Stock Scraper**) with a persistent **Hard Quota & Rate-Limit Guard** (`.market_signal_quota.json`), **24-hour disk cache** (`.market_signal_cache.json`, 0 quota on cache hit), per-run query cap (`12`), and HTTP `429` / header auto-lockout. Works **as-is with zero keys** (0 HTTP calls).
+- **Adobe Review Outcomes Feedback Loop (`--import-review` / `--review-report`):** Automatically logs uploaded files as `pending` in `.review_outcomes.json`, imports portal review results (CSV or pasted text), and reports acceptance rate by asset type, batch/niche, style, and top refusal reasons.
+- **Local OCR Text-in-Image Gate (`text_detector.py`):** Detects garbled or readable AI lettering (ignoring standalone years like `2027`) via Apple Vision (`pip install pyobjc-framework-Vision`) or Tesseract (`brew install tesseract`); gracefully skipped without rejecting if neither backend is installed.
 
 ---
 
@@ -108,6 +112,11 @@ Set any available free keys in `.env` (**Text & Vision chain:** Gemini `gemini-3
 - `GITHUB_TOKEN` *(optional)* — GitHub Models (`models:read` PAT) fallback ([GitHub Tokens](https://github.com/settings/tokens))
 - `OPENROUTER_API_KEY` *(optional)* — `:free` Vision & text fallback ([OpenRouter](https://openrouter.ai/keys))
 - `ADOBE_SFTP_USER` & `ADOBE_SFTP_PASS` *(optional, Step 3)* — Adobe Stock SFTP credentials
+- **Market Signals *(optional, zero-key safe)*:**
+  - `PIXABAY_API_KEY` *(recommended #1, 100% free)* — Raw views, downloads, likes, tags & `totalHits` ([Pixabay API](https://pixabay.com/api/docs/))
+  - `SHUTTERSTOCK_API_TOKEN` *(or `SHUTTERSTOCK_CLIENT_ID` + `SHUTTERSTOCK_CLIENT_SECRET`, optional)* — Commercial `sort=popular` & `total_count` ([Shutterstock Developers](https://www.shutterstock.com/developers))
+  - `PEXELS_API_KEY` *(optional, 100% free)* — `total_results` supply proxy ([Pexels API](https://www.pexels.com/api/))
+  - `APIFY_API_TOKEN` *(optional, opt-in only)* — Adobe Stock scraper via Apify (`market_signals.apify_enabled: true`)
 
 ---
 
@@ -151,10 +160,15 @@ Run reports are stored in `logs/run_<mode>_YYYY-MM-DD_HHMMSS.txt` with secrets a
 # Environment & diagnostics
 ./run.sh --dry-run
 ./run.sh --report                               # Offline portfolio analytics
+./run.sh --market-quota                         # Show market API usage & remaining hard limits
+./run.sh --market-check "solar panel,eco kitchen,sunset" # Check demand vs competition & opportunity score
+./run.sh --market-check "abstract loop" --market-media video
 
 # Step 1: Research, AI Director & Prompt Validation
 ./run.sh --research-all --director              # 5 Global Events -> 4 .txt files + AI Director (*_director.txt)
 ./run.sh --research-all --no-director           # Skip AI Director refinement
+./run.sh --research-all --no-market-signals     # Run research without calling market signal APIs
+./run.sh --research-all --market-provider pixabay # Force specific market signal provider
 ./run.sh --research-all --events 3 --per-type 3 --design 5 # Custom event/prompt/design counts
 ./run.sh --research-all --niche "Ramadan"       # Spotlight 1 event
 ./run.sh --director-files prompts/prompts_*.txt # Run AI Director only on existing .txt files
@@ -180,6 +194,11 @@ Run reports are stored in `logs/run_<mode>_YYYY-MM-DD_HHMMSS.txt` with secrets a
 ./run.sh --upload                               # Upload all pending files
 ./run.sh --upload --staggered                   # Upload <= staggered_max_files_per_day (default 5)
 ./run.sh --upload --staggered --max-per-day 8   # Custom daily cap
+
+# Step 4: Adobe Review Outcomes Tracking
+./run.sh --import-review results.txt            # Import CSV or '<filename> <accepted|refused> [reason]'
+./run.sh --import-review refused.txt --review-status refused # Import pasted Refused page
+./run.sh --review-report --days 14              # Acceptance rate by type, niche, style & refusal reasons
 
 # Cleanup
 ./run.sh --reset --dry-run                      # Preview cleanable outputs (preserves raw/)
@@ -229,6 +248,8 @@ validation:
   max_noise_sigma: 12.0              # Hard-reject noisy outputs when quant QC enabled
   max_halo_score: 0.25               # Hard-reject cutout edge halo > 0.25
   enable_quantitative_qc: true       # Laplacian>=100, WhiteBG std<10 / var<5, Halo<0.15, ICC
+  text_detection_enabled: true       # Local OCR gate (Apple Vision / Tesseract; skipped if neither)
+  text_reject: true                  # Reject images with detected text/garbled lettering
   enable_visual_clustering: true     # ORB feature clustering (max 3 variations/concept)
   max_variations_per_cluster: 3
   min_batch_concepts: 4
@@ -236,9 +257,24 @@ validation:
 
 metadata:
   gemini_text_model: "gemini-3.5-flash-lite"
+  max_keywords: 49                   # Adobe Stock hard limit
 
 research:
   design_assets_per_event: 5         # Overlay + Texture + Banner + Decor PNG + Icon per event (0 = off)
+
+market_signals:
+  enabled: true                      # Auto-skipped (0 HTTP calls) when no market API key is set
+  provider: "auto"                   # auto (pixabay -> shutterstock -> pexels) | pixabay | shutterstock | pexels | apify
+  filter_enabled: true               # Filter out weak/saturated niches (keeps min_keep fallback)
+  min_opportunity_score: 42.0
+  max_queries_per_run: 12            # Hard per-run live query cap
+  cache_ttl_hours: 24.0              # 24h persistent disk cache (0 quota on cache hit)
+  pixabay_max_per_min: 60            # Hard cap (official: 100/60s)
+  pixabay_max_per_day: 300
+  shutterstock_max_per_day: 15       # Hard cap (official free tier: ~500/mo)
+  shutterstock_max_per_month: 400
+  pexels_max_per_day: 500
+  apify_enabled: false               # Opt-in only (hard cap: 3/day, 25/mo)
 
 director:
   enabled: false                     # true = run AI Director automatically after --research-all

@@ -36,7 +36,13 @@ from src.pipeline.coordinator import PipelineCoordinator
 from src.pipeline.json_importer import import_json_batch
 from src.pipeline.llm_router import FreeTierLLMRouter
 from src.pipeline.logger import RunLogger
+from src.pipeline.market_signals import (
+    SUPPORTED_PROVIDERS,
+    MarketSignalClient,
+    format_quota_report,
+)
 from src.pipeline.metadata import MetadataEngine
+from src.pipeline.outcomes import ReviewOutcomes, format_report, parse_review_text
 from src.pipeline.prompt_library import validate_prompt_pack
 from src.pipeline.researcher import HighDemandResearcher
 from src.pipeline.semantic_audit import SemanticAuditor
@@ -216,6 +222,12 @@ def resolve_prompts_dir(config) -> Path:
         return fallback
 
 
+def _build_market_client(config, provider_override: Optional[str] = None) -> Optional[MarketSignalClient]:
+    if not getattr(config, "market_signals_enabled", True):
+        return None
+    return MarketSignalClient.from_config(config, provider_override=provider_override)
+
+
 def run_research_step(config, count: int, niche: Optional[str] = None):
     run_logger = RunLogger(config.logs_dir, run_name="research")
     print_banner(run_logger.log)
@@ -237,7 +249,12 @@ def run_research_step(config, count: int, niche: Optional[str] = None):
         openrouter_vision_model=config.openrouter_vision_model,
         min_delay_sec=config.free_tier_delay_sec,
     )
-    researcher = HighDemandResearcher(llm_router=router)
+    researcher = HighDemandResearcher(
+        llm_router=router,
+        market_client=_build_market_client(config),
+        market_filter_enabled=config.market_signals_filter_enabled,
+        market_min_opportunity=config.market_signals_min_opportunity,
+    )
     result = researcher.run_research(
         output_dir=prompts_dir,
         count=count,
@@ -290,7 +307,12 @@ def run_video_research_step(
         openrouter_vision_model=config.openrouter_vision_model,
         min_delay_sec=config.free_tier_delay_sec,
     )
-    researcher = HighDemandResearcher(llm_router=router)
+    researcher = HighDemandResearcher(
+        llm_router=router,
+        market_client=_build_market_client(config),
+        market_filter_enabled=config.market_signals_filter_enabled,
+        market_min_opportunity=config.market_signals_min_opportunity,
+    )
     result = researcher.run_video_research(
         output_dir=prompts_dir,
         count=count,
@@ -355,7 +377,12 @@ def run_research_all_step(
         openrouter_vision_model=config.openrouter_vision_model,
         min_delay_sec=config.free_tier_delay_sec,
     )
-    researcher = HighDemandResearcher(llm_router=router)
+    researcher = HighDemandResearcher(
+        llm_router=router,
+        market_client=_build_market_client(config),
+        market_filter_enabled=config.market_signals_filter_enabled,
+        market_min_opportunity=config.market_signals_min_opportunity,
+    )
 
     result = researcher.run_unified_event_research(
         output_dir=prompts_dir,
@@ -872,9 +899,62 @@ def main():
 
     # Portfolio Health Report
     parser.add_argument(
+        "--import-review",
+        metavar="FILE",
+        default=None,
+        help="Import Adobe review results copied from the contributor portal (CSV or one '<filename> <status> [reason]' per line)"
+    )
+    parser.add_argument(
+        "--review-status",
+        choices=["accepted", "refused", "pending"],
+        default=None,
+        help="Status for lines in --import-review that only contain a filename (e.g. a copy of the Refused page)"
+    )
+    parser.add_argument(
+        "--review-report",
+        action="store_true",
+        help="Show Adobe acceptance rate per asset type, batch/niche and style, plus top refusal reasons"
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Window in days for --review-report (0 = all time)"
+    )
+    parser.add_argument(
         "--report",
         action="store_true",
         help="Print offline portfolio analytics dashboard (pass rate, MP avg, categories, pending uploads)"
+    )
+
+    # Market Signals & Niche Filter (Tasks 2-3, Adobe Stock API alternatives with hard quota caps)
+    parser.add_argument(
+        "--market-check",
+        metavar="QUERIES",
+        default=None,
+        help="Check demand/competition & opportunity score for comma-separated keywords (e.g. 'solar panel,eco kitchen')"
+    )
+    parser.add_argument(
+        "--market-media",
+        choices=["photo", "video"],
+        default="photo",
+        help="Media type for --market-check (default: photo)"
+    )
+    parser.add_argument(
+        "--market-quota",
+        action="store_true",
+        help="Show current market API quota usage and remaining limits per provider"
+    )
+    parser.add_argument(
+        "--market-provider",
+        choices=["auto", *SUPPORTED_PROVIDERS],
+        default=None,
+        help="Override market signal provider (auto | pixabay | shutterstock | pexels | apify)"
+    )
+    parser.add_argument(
+        "--no-market-signals",
+        action="store_true",
+        help="Disable market signal API calls during --research / --research-all / --research-video"
     )
 
     # Full Reset / Cleanup
@@ -952,6 +1032,12 @@ def main():
         config.staggered_max_files_per_day = max(1, int(args.max_per_day))
     if args.staggered:
         config.staggered_upload_enabled = True
+    if args.no_market_signals:
+        config.market_signals_enabled = False
+    if args.market_provider:
+        config.market_signals_provider = args.market_provider
+        if args.market_provider == "apify":
+            config.market_apify_enabled = True
 
     if args.import_json:
         prompts_dir = config.prompts_dir or (PROJECT_ROOT / "output" / "prompts")
@@ -991,6 +1077,59 @@ def main():
         print(f"   Valid: {report['valid']}/{report['total']} | Flagged: {report['flagged_count']}")
         for item in report["issues"]:
             print(f"   • [{item['asset_type'].upper()}] {item['subject']}: {', '.join(item['issues'])}")
+        return
+
+    if args.import_review or args.review_report:
+        print_banner()
+        outcomes = ReviewOutcomes.for_base_dir(config.base_dir)
+        if args.import_review:
+            src = Path(args.import_review).expanduser().resolve()
+            rows = parse_review_text(src.read_text(encoding="utf-8", errors="replace"), default_status=args.review_status)
+            counts = outcomes.import_rows(rows)
+            outcomes.save()
+            print(f"📥 Review import: {src.name} -> {len(rows)} row(s) | ✅ {counts['accepted']} accepted | "
+                  f"❌ {counts['refused']} refused | ⏳ {counts['pending']} pending")
+            if counts["unknown_file"]:
+                print(f"   ℹ️ {counts['unknown_file']} file(s) were not in the upload log (added anyway).")
+            if not rows:
+                print("   ⚠️ No rows recognised. Use '<filename> <accepted|refused> [reason]' per line, or --review-status.")
+        for line in format_report(outcomes.report(days=args.days or None)):
+            print(line)
+        return
+
+    if args.market_quota or args.market_check:
+        print_banner()
+        client = MarketSignalClient.from_config(config, provider_override=args.market_provider)
+        if args.market_check:
+            queries = [q.strip() for q in str(args.market_check).split(",") if q.strip()]
+            if not client.is_available():
+                print("⚠️  No market signal API key configured.")
+                print("   Set PIXABAY_API_KEY (100% free), SHUTTERSTOCK_API_TOKEN, or PEXELS_API_KEY in .env")
+            else:
+                print(f"📈 Market Signal Check ({args.market_media}, providers={', '.join(client.configured_providers())}):")
+                results = []
+                for q in queries:
+                    sig = client.query_signal(q, media_type=args.market_media)
+                    if sig is not None:
+                        results.append(sig)
+                results.sort(key=lambda s: -s.opportunity_score)
+                for s in results:
+                    cache_tag = " [cache]" if s.cached else ""
+                    dl_txt = f" | avg_dl={s.avg_downloads:,.0f}" if s.avg_downloads is not None else ""
+                    vw_txt = f" | avg_views={s.avg_views:,.0f}" if s.avg_views is not None else ""
+                    tags_txt = f" | tags={', '.join(s.top_tags[:5])}" if s.top_tags else ""
+                    print(
+                        f"   • {s.query:28s} | {s.provider:12s} | supply={s.total_results:>8,} ({s.competition_level:9s})"
+                        f"{dl_txt}{vw_txt} | opp={s.opportunity_score:>4.0f}/100 ({s.verdict}){cache_tag}{tags_txt}"
+                    )
+                for warn in client.limit_warnings:
+                    print(f"   🛡️  Quota Guard: {warn}")
+                print(
+                    f"   📊 Usage this run: {client.live_queries_this_run}/{client.max_queries_per_run} live | "
+                    f"{client.cache_hits_this_run} cache hit(s)"
+                )
+        for line in format_quota_report(client):
+            print(line)
         return
 
     if args.report:
@@ -1068,6 +1207,9 @@ def main():
         print(f" • Logs Folder (.txt): {config.logs_dir}")
         print(f" • Free-Tier Text    : {', '.join(coordinator.qa_auditor.llm.available_text_providers()) or 'NONE (will use offline blueprints)'}")
         print(f" • Free-Tier Vision  : {', '.join(coordinator.qa_auditor.llm.available_vision_providers()) or 'NONE (will use offline LocalMetadataEngine)'}")
+        mkt_client = MarketSignalClient.from_config(config)
+        mkt_provs = ", ".join(mkt_client.configured_providers()) or "NONE (set PIXABAY_API_KEY / SHUTTERSTOCK_API_TOKEN / PEXELS_API_KEY in .env)"
+        print(f" • Market Signals    : {'ENABLED ✅' if config.market_signals_enabled else 'DISABLED ⚪'} | Providers: {mkt_provs} | Cap: {config.market_signals_max_queries_per_run}/run")
         print(f" • Adobe SFTP Upload : {'CONFIGURED ✅' if uploader.is_configured() else 'NOT CONFIGURED (set ADOBE_SFTP_USER & PASS in .env)'} | Transport: {uploader.available_transport()}")
         xmp_status = "ExifTool (System) ✅" if MetadataEngine.has_exiftool() else "Pure-Python XMP/EXIF Fallback ✅"
         print(f" • Metadata Embed    : {xmp_status if config.embed_iptc_metadata else 'DISABLED ⚪'}")

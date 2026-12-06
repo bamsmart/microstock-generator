@@ -82,6 +82,9 @@ validation:
   quant_max_white_bg_noise_var: 5.0  # Isolated white background max noise variance
   quant_max_halo_intensity: 0.15     # Isolated outer 3px contour max halo intensity (0-1)
   quant_reject_on_critical: true     # Move critical quantitative QC failures to rejected_ai_qa/
+  text_detection_enabled: true       # OCR gate for AI fake lettering (Apple Vision: pip install pyobjc-framework-Vision, or brew install tesseract; skipped if neither)
+  text_reject: true                  # Reject images with letters/non-year digits (false = warning only)
+  text_min_confidence: 0.5           # Ignore OCR hits below this confidence
   enable_visual_clustering: true     # ORB + Lowe ratio clustering to enforce max 3 variations per concept
   max_variations_per_cluster: 3
   orb_min_good_matches: 25
@@ -101,7 +104,7 @@ metadata:
   gemini_text_model: "gemini-3.5-flash-lite"
   max_title_chars: 70                # Adobe Stock max title characters
   min_keywords: 25
-  max_keywords: 50                   # Adobe Stock max keywords
+  max_keywords: 49                   # Adobe Stock max keywords (49, not 50)
   strip_forbidden_words: true        # Enforce no "AI", brand names, artist names
   embed_iptc_metadata: true          # Embed IPTC/XMP via ExifTool if installed
   export_csv: true                   # Export adobe_stock_metadata.csv in result/
@@ -163,7 +166,7 @@ video:
   min_duration_sec: 5.0                # Adobe Stock strict video minimum
   max_duration_sec: 60.0               # Adobe Stock strict video maximum
   allowed_fps: [24, 25, 30, 50, 60]    # Adobe Stock valid FPS (excludes 48 fps)
-  min_height_px: 1080                  # Reject raw 720p clips (upscale in Flow first)
+  min_height_px: 1080                  # Reject raw 720p clips (download native 1080p/4K from Flow; Adobe declines upscaled footage)
   allowed_resolutions: ["1920x1080", "2048x1080", "3840x2160", "4096x2160", "4096x2304", "1080x1920", "2160x3840", "2160x4096", "2304x4096"]
   max_file_size_mb: 3900.0             # Adobe Stock MP4/MOV file size ceiling
   strip_audio: true                    # Mandatory: FFmpeg -an strips native Veo audio
@@ -182,3 +185,27 @@ video:
   default_prompt_count: 10             # Default Step 1 --research-video prompt count
   horizon_min_days: 60                 # Video seasonal window start (60-120 days ahead)
   horizon_max_days: 120
+
+market_signals:
+  # Alternative Market Demand & Niche Filter (zero Adobe Stock API key needed).
+  # Hard persistent rate/quota caps stored in <base_dir>/.market_signal_quota.json so limits are NEVER exceeded.
+  # 24h disk cache stored in <base_dir>/.market_signal_cache.json (cache hits cost 0 quota).
+  enabled: true
+  provider: "auto"                     # auto (pixabay -> shutterstock -> pexels) | pixabay | shutterstock | pexels | apify
+  filter_enabled: true                 # Drop saturated/weak niches when market signals are available
+  min_opportunity_score: 42.0          # 0..100 threshold (keeps at least min_keep fallback niches)
+  max_queries_per_run: 12              # Hard per-run cap on live HTTP requests
+  cache_ttl_hours: 24.0                # 24h cache (also required by Pixabay API terms)
+  # Per-provider hard caps (strictly below official free-tier limits):
+  pixabay_max_per_min: 60              # Official: 100/60s
+  pixabay_max_per_day: 300
+  pixabay_max_per_month: 5000
+  shutterstock_max_per_day: 15         # Official free dev tier: ~500/month
+  shutterstock_max_per_month: 400
+  pexels_max_per_day: 500              # Official: 200/hr, 20,000/month
+  pexels_max_per_month: 15000
+  apify_enabled: false                 # Opt-in only ($5/mo free credit)
+  apify_actor: "igolaizola~adobe-stock-scraper"
+  apify_max_items: 15
+  apify_max_per_day: 3
+  apify_max_per_month: 25

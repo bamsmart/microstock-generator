@@ -114,6 +114,9 @@ class PipelineConfig:
     quant_max_white_bg_noise_var: float = 5.0
     quant_max_halo_intensity: float = 0.15
     quant_reject_on_critical: bool = True
+    text_detection_enabled: bool = True   # OCR text-in-image gate (Apple Vision / Tesseract, skipped if neither)
+    text_reject: bool = True              # True = move to rejected_qa, False = warning only
+    text_min_confidence: float = 0.5
     enable_visual_clustering: bool = True
     max_variations_per_cluster: int = 3
     orb_min_good_matches: int = 25
@@ -147,7 +150,7 @@ class PipelineConfig:
     embed_iptc_metadata: bool = True
     max_title_chars: int = 70
     min_keywords: int = 25
-    max_keywords: int = 50
+    max_keywords: int = 49
     strip_forbidden_words: bool = True
     export_csv: bool = True
 
@@ -164,6 +167,26 @@ class PipelineConfig:
     research_event_cooldown_days: int = 45
     research_event_horizon_min_days: int = 45
     research_event_horizon_max_days: int = 150
+
+    # Market Signals & Niche Filter (Tasks 2-3, Adobe Stock API alternatives with hard quota caps)
+    market_signals_enabled: bool = True
+    market_signals_provider: str = "auto"  # "auto" | "pixabay" | "shutterstock" | "pexels" | "apify"
+    market_signals_filter_enabled: bool = True
+    market_signals_min_opportunity: float = 42.0
+    market_signals_max_queries_per_run: int = 12
+    market_signals_cache_ttl_hours: float = 24.0
+    market_pixabay_max_per_min: int = 60
+    market_pixabay_max_per_day: int = 300
+    market_pixabay_max_per_month: int = 5000
+    market_shutterstock_max_per_day: int = 15
+    market_shutterstock_max_per_month: int = 400
+    market_pexels_max_per_day: int = 500
+    market_pexels_max_per_month: int = 15000
+    market_apify_enabled: bool = False  # Opt-in only (uses monthly credit)
+    market_apify_actor: str = "igolaizola~adobe-stock-scraper"
+    market_apify_max_items: int = 15
+    market_apify_max_per_day: int = 3
+    market_apify_max_per_month: int = 25
 
     # Adobe Stock AI Director (Claude Code CLI, subscription-only billing)
     director_enabled: bool = False
@@ -326,6 +349,9 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.quant_max_white_bg_noise_var = float(val.get("quant_max_white_bg_noise_var", cfg.quant_max_white_bg_noise_var))
     cfg.quant_max_halo_intensity = float(val.get("quant_max_halo_intensity", cfg.quant_max_halo_intensity))
     cfg.quant_reject_on_critical = bool(val.get("quant_reject_on_critical", cfg.quant_reject_on_critical))
+    cfg.text_detection_enabled = bool(val.get("text_detection_enabled", cfg.text_detection_enabled))
+    cfg.text_reject = bool(val.get("text_reject", cfg.text_reject))
+    cfg.text_min_confidence = float(val.get("text_min_confidence", cfg.text_min_confidence))
     cfg.enable_visual_clustering = bool(val.get("enable_visual_clustering", cfg.enable_visual_clustering))
     cfg.max_variations_per_cluster = int(val.get("max_variations_per_cluster", cfg.max_variations_per_cluster))
     cfg.orb_min_good_matches = int(val.get("orb_min_good_matches", cfg.orb_min_good_matches))
@@ -380,6 +406,26 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.research_event_cooldown_days = int(res_cfg.get("event_cooldown_days", cfg.research_event_cooldown_days))
     cfg.research_event_horizon_min_days = int(res_cfg.get("event_horizon_min_days", cfg.research_event_horizon_min_days))
     cfg.research_event_horizon_max_days = int(res_cfg.get("event_horizon_max_days", cfg.research_event_horizon_max_days))
+
+    mkt_cfg = data.get("market_signals", {}) or {}
+    cfg.market_signals_enabled = bool(mkt_cfg.get("enabled", cfg.market_signals_enabled))
+    cfg.market_signals_provider = str(mkt_cfg.get("provider", cfg.market_signals_provider) or "auto").strip().lower()
+    cfg.market_signals_filter_enabled = bool(mkt_cfg.get("filter_enabled", cfg.market_signals_filter_enabled))
+    cfg.market_signals_min_opportunity = float(mkt_cfg.get("min_opportunity_score", cfg.market_signals_min_opportunity))
+    cfg.market_signals_max_queries_per_run = int(mkt_cfg.get("max_queries_per_run", cfg.market_signals_max_queries_per_run))
+    cfg.market_signals_cache_ttl_hours = float(mkt_cfg.get("cache_ttl_hours", cfg.market_signals_cache_ttl_hours))
+    cfg.market_pixabay_max_per_min = int(mkt_cfg.get("pixabay_max_per_min", cfg.market_pixabay_max_per_min))
+    cfg.market_pixabay_max_per_day = int(mkt_cfg.get("pixabay_max_per_day", cfg.market_pixabay_max_per_day))
+    cfg.market_pixabay_max_per_month = int(mkt_cfg.get("pixabay_max_per_month", cfg.market_pixabay_max_per_month))
+    cfg.market_shutterstock_max_per_day = int(mkt_cfg.get("shutterstock_max_per_day", cfg.market_shutterstock_max_per_day))
+    cfg.market_shutterstock_max_per_month = int(mkt_cfg.get("shutterstock_max_per_month", cfg.market_shutterstock_max_per_month))
+    cfg.market_pexels_max_per_day = int(mkt_cfg.get("pexels_max_per_day", cfg.market_pexels_max_per_day))
+    cfg.market_pexels_max_per_month = int(mkt_cfg.get("pexels_max_per_month", cfg.market_pexels_max_per_month))
+    cfg.market_apify_enabled = bool(mkt_cfg.get("apify_enabled", cfg.market_apify_enabled))
+    cfg.market_apify_actor = str(mkt_cfg.get("apify_actor", cfg.market_apify_actor) or cfg.market_apify_actor)
+    cfg.market_apify_max_items = int(mkt_cfg.get("apify_max_items", cfg.market_apify_max_items))
+    cfg.market_apify_max_per_day = int(mkt_cfg.get("apify_max_per_day", cfg.market_apify_max_per_day))
+    cfg.market_apify_max_per_month = int(mkt_cfg.get("apify_max_per_month", cfg.market_apify_max_per_month))
 
     dir_cfg = data.get("director", {}) or {}
     cfg.director_enabled = bool(dir_cfg.get("enabled", cfg.director_enabled))

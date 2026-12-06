@@ -1,9 +1,9 @@
 ---
 name: microstock-adobe-stock
-description: Commercial-grade Adobe Stock rules, GenAI category priority matrix (Tier S/A/C), anti-rejection isolated studio prompt engineering, anti-similar-content curation, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, curating upload batches, or optimizing titles/keywords for Adobe Stock.
+description: Commercial-grade Adobe Stock rules, Opus 5.5 AI Director prompt enhancement (subscription-only), anti-"Quality Issues" resolution/upscaling policy, GenAI category priority matrix (Tier S/A/C), anti-rejection isolated studio prompt engineering, anti-similar-content curation, 3-4 month daily anti-repeat research strategy, 3-tier SEO metadata, and technical/legal compliance guardrails for Generative AI microstock assets. Use whenever researching niches, crafting image generation prompts, auditing Vision QC, post-processing transparent PNGs, curating upload batches, or optimizing titles/keywords for Adobe Stock.
 ---
 
-# Adobe Stock Commercial-Grade Microstock Skill (v3.3 — Ultimate Zero-Rejection Prompting, Anti-Similar Content & Quantitative QC Pipeline)
+# Adobe Stock Commercial-Grade Microstock Skill (v3.5 — Natural-Photo Prompting, Native-Resolution Policy, Opus 5.5 AI Director, Anti-Similar Content & Quantitative QC Pipeline)
 
 Follow these strict commercial, technical, and legal standards for every Generative AI asset targeting **Adobe Stock** (plus Freepik, Vecteezy, and Dreamstime). Every asset is reviewed at **100%–300% zoom** under Adobe's Quality & Technical Standards.
 
@@ -16,7 +16,8 @@ Never allow any of the following in prompts, images, titles, or keywords:
 - **Protected Landmarks & Architecture**: Avoid recognizable landmarks or modern copyrighted buildings (`Eiffel Tower`, `Burj Khalifa`, `Louvre`, `Sydney Opera House`, `Hollywood Sign`, `Empire State Building`, etc.).
 - **People & Releases**: Avoid recognizable faces, celebrities, or complex hand/crowd scenes. Prefer **faceless/hands-free editorial compositions**, tangible objects, botanicals, food, workspaces, interiors, podiums, and 3D clay icons.
 - **No Embedded Text**: Keep all assets 100% text-free so global buyers can add localized copy (only exception: standalone 3D year numerals like `2027` for New Year assets).
-- **No Illustrative Editorial**: Generative AI cannot be submitted as editorial; keep concepts 100% commercial evergreen or seasonal.
+- **No Illustrative Editorial**: Generative AI is never submitted as Editorial or Illustrative Editorial; keep concepts 100% commercial evergreen or seasonal.
+- **No Real Entities or News**: No government agency names, fictional/copyrighted characters, artist or real-person names, and no wording that ties the asset to a newsworthy real event (in prompts, titles and keywords).
 
 ---
 
@@ -27,6 +28,8 @@ Adobe Stock rejects isolated AI assets at 3–5× higher rates than scenes becau
 3. **Messy Cast Shadows**: Harsh or smudged gray shadows confuse background removal and leave gray fringes.
 4. **Soft Focus & Plastic Over-Smoothing**: Shallow aperture (`f/1.8`) blurs back edges of the object; buzzwords like `8k`/`photorealistic`/`octane render` produce waxy plastic surfaces that moderators reject as over-processed artifacts.
 5. **Missing sRGB ICC Profile or Sub-4MP Resolution**: Transparent PNGs missing an embedded **sRGB IEC61966-2.1** profile or cropped under 4 MP trigger technical refusals.
+6. **1K Source + 4x AI Upscale = "Excessive Filtering" (root cause of the Dec 2026 mass reject, 86 files)**: Gemini/Flow default downloads are **1024×1024 (1 MP)**. Upscaling them 4x with GAN models (`ultramix-balanced`, `upscayl-standard`, `remacri`, `ultrasharp`) invents fake texture: shoelaces turn into crosshatch "snakeskin", leather goes waxy, filigree becomes mush. Adobe's reject text lists exactly this: *exposure issues, soft focus, excessive filtering or artifacts/noise*. Adobe also forbids quality-degrading upscaling. Fix: download natively at **2K+** (≥ 4 MP, no AI upscale) — see Section 12.
+7. **Over-Processing Prompt Words**: `razor-sharp`, `crisp tactile micro-texture`, `high tonal contrast`, `shadowless high-key`, `hyper-detailed`, `vivid` push the generator into an oversharpened, CGI-looking render that reviewers treat as excessive filtering. Use natural photographic language instead (Section 5A).
 
 > **Catatan v3.2**: Sejak pipeline dilengkapi automated halo, white uniformity, dan sharpness quantitative checks (lihat Section 8), gambar yang sebelumnya lolos inspeksi manual kini langsung ditolak secara otomatis sebelum masuk tahap Vision LLM dan Upscayl. Jika aset yang lolos masih memperlihatkan halo tipis atau background kotor, perketat threshold terkait di `config.yaml`.
 
@@ -60,7 +63,7 @@ Seluruh aturan di bawah ini **dijalankan secara otomatis oleh pipeline** (`Step 
 
 ### A. Edge-Safe Isolated Assets (`isolated`, Aspect Ratio `1:1` — Google Flow / Imagen 4 Ultimate Formula)
 **Subject Selection Rule (CRITICAL — Proven by Quantitative QC Telemetry)**:
-- **CHOOSE (High-Pass Winners — Laplacian `900–4000+`, WhiteBG `std < 3.0`)**: Solid, **opaque**, **richly colored / medium-to-dark saturated** objects with crisp tactile micro-textures and hard edges:
+- **CHOOSE (High-Pass Winners — Laplacian `900–4000+`, WhiteBG `std < 3.0`)**: Solid, **opaque**, **true-to-life medium-to-dark colored** objects with large clean surfaces and a clearly defined silhouette (avoid intricate filigree, embossing, tiny repeating patterns — AI renders them as mush):
   - Forest green / cognac leather, cobalt/navy/terracotta matte ceramics, hammered brass & brushed gold, walnut/oak wood, black cast iron, deep red/emerald fruits & pastries, kraft cardboard, compact succulents, bold jewel-tone matte 3D clay icons.
 - **STRICTLY AVOID (High-Reject Traps)**:
   - Translucent / thin materials: **glass**, **plastic or plant-based film**, **cellophane**, **membrane**, **ice cubes**, **water droplets**, **steam/smoke/mist**.
@@ -69,14 +72,14 @@ Seluruh aturan di bawah ini **dijalankan secara otomatis oleh pipeline** (`Step 
 
 **Mandatory Ultimate Isolated Formula (NEVER use `"softbox"` or `"studio sweep"` — they cause gray floor vignettes in Imagen 4)**:
 1. **Flat Digital Canvas**: `isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette`
-2. **High-Contrast Tactile Subject**: `richly colored solid opaque subject with crisp tactile micro-texture, sharp dark-edged silhouette, and high tonal contrast against #FFFFFF`
-3. **Shadowless High-Key Lighting**: `even shadowless high-key commercial lighting with clean edge separation, no studio sweep floor, no backdrop falloff`
-4. **Razor-Sharp Optics**: `shot with a 100mm macro lens at f/11 for razor-sharp edge-to-edge focus across every surface detail, zero depth-of-field blur`
+2. **Natural Opaque Subject**: `solid opaque subject with true-to-life color and natural, unretouched material detail, clearly defined silhouette that separates cleanly from the #FFFFFF`
+3. **Soft Even Light, Correct Exposure**: `soft even diffused studio lighting with gentle natural shading that shows the form, correct exposure with no blown highlights and no crushed shadows, clean edge separation, no studio sweep floor, no backdrop falloff`
+4. **Natural Sharp Optics**: `shot with a 100mm lens at f/11 so the whole object is in natural sharp focus edge-to-edge, true photographic detail, not oversharpened`
 5. **Framing & Margin**: `centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides` (NEVER touching borders)
-6. **Zero Shadows / Zero Noise**: `no drop shadows, no cast shadows, no contact shadow, no floor reflection, clean noise-free surfaces with crisp fine detail, no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks`
+6. **Zero Shadows / Zero Noise / Zero CGI Look**: `no drop shadows, no cast shadows, no contact shadow, no floor reflection, clean noise-free photographic surfaces, realistic material texture, no plastic CGI render look, no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks`
 
 **Recommended Negative Prompt (Isolated)**:
-`shadow, cast shadow, drop shadow, contact shadow, studio sweep, cyclorama floor, gradient background, gray background, off-white tint, vignette, halo, fringe, soft edges, blur, depth of field, pastel washout, noise, grain, jpeg artifacts, cropped, cut off, out of frame, props, text, letters, logo, watermark, glass, film, cellophane, transparency, smoke, steam, fur, hair strands, floating particles, reflection`
+`shadow, cast shadow, drop shadow, contact shadow, studio sweep, cyclorama floor, gradient background, gray background, off-white tint, vignette, halo, fringe, soft edges, blur, depth of field, pastel washout, noise, grain, jpeg artifacts, oversharpened, over-processed, plastic CGI render, waxy smeared texture, blown highlights, cropped, cut off, out of frame, props, text, letters, logo, watermark, glass, film, cellophane, transparency, smoke, steam, fur, hair strands, floating particles, reflection`
 
 ### B. Full-Scene Commercial Assets (`scene`, Aspect Ratio `3:2` — Gemini Ultimate Formula)
 Must provide immediate **buyer utility** (hero banners, SaaS headers, presentations, ads, packaging):
@@ -86,15 +89,15 @@ Must provide immediate **buyer utility** (hero banners, SaaS headers, presentati
 4. **Hard Exclusions**: `no people, no hands, no text, no logos, no watermarks`.
 
 **Recommended Negative Prompt (Scene)**:
-`text, letters, logo, watermark, signature, people faces, hands, distorted anatomy, blur, noise, grain, jpeg artifacts, oversaturated, overprocessed, plastic look, cluttered composition, cropped subject`
+`text, letters, logo, watermark, signature, people faces, hands, distorted anatomy, blur, noise, grain, jpeg artifacts, oversaturated, overprocessed, oversharpened, plastic look, waxy smeared texture, blown highlights, crushed shadows, cluttered composition, cropped subject`
 
 ### C. Banned Prompt Spam (Causes "AI Plastic" Rejections)
-Never include: `8k`, `4k`, `hd`, `photorealistic`, `hyperrealistic`, `unreal engine`, `octane render`, `masterpiece`, `award winning`, `ultra detailed`, `trending on artstation`, `midjourney`, `generative ai`, `hdr`.
+Never include: `8k`, `4k`, `hd`, `photorealistic`, `hyperrealistic`, `unreal engine`, `octane render`, `masterpiece`, `award winning`, `ultra detailed`, `trending on artstation`, `midjourney`, `generative ai`, `hdr`, `razor-sharp`, `hyper-detailed`, `ultra-detailed`, `micro-texture`, `high tonal contrast`, `shadowless high-key` (the pipeline's `compliance.py` hard-bans `hdr` even inside "no HDR").
 
 ### D. 5-Second Self-Audit Before Generating (Tool-Separated Workflow)
 - **Tool Routing**: Use `prompts_scene_jpg_*.txt` (`3:2`) in **Gemini**, `prompts_isolated_png_*.txt` (`1:1`) in **Google Flow (Image)**, and `prompts_video_mov_*.txt` (`16:9`/`9:16`) in **Google Flow (Veo)**.
 - **Never use ad-hoc multi-object batch prompts** (e.g., *"buat 20 asset sejenis ini"*): generating 1 single hero object per prompt guarantees `WhiteBG mean >= 253`, `std < 3.0`, and `Laplacian >= 500`.
-- **Contrast Check (Isolated)**: Ask *"Does this object have dark/rich saturated color and crisp tactile detail against `#FFFFFF`?"* If it is pale pastel, white, smooth icing, or translucent film → **replace the color/material before generating**.
+- **Contrast Check (Isolated)**: Ask *"Does this object have a medium-to-dark true color and a clear silhouette against `#FFFFFF`?"* If it is pale pastel, white, smooth icing, or translucent film → **replace the color/material before generating**.
 
 ---
 
@@ -123,9 +126,9 @@ Buyers, agencies, and brands license seasonal assets **90–120 days (3–4 mont
 
 ## 7. Page-1 Adobe Stock SEO Metadata Standards
 - **Filename**: ASCII `snake_case`, specific to main subject, **≤ 30 characters** including extension (`.jpg` / `.png`).
-- **Title**: **≤ 70 characters**, plain English phrase, **zero commas**, zero brands/buzzwords, unique per asset. Formula:
+- **Title**: **under 70 characters**, plain English phrase, **zero commas**, zero brands/buzzwords, unique per asset. Formula:
   `[Specific Style/Material] + [Exact Main Subject] + [Key Visual Detail/Color] + [Setting/Copy Space or Isolated]`
-- **Keywords (35–45, lowercase, comma-separated, strictly ranked by Adobe search weight)**:
+- **Keywords (35–45, hard max 49, lowercase, comma-separated, strictly ranked — the first 10 carry the most search weight)**:
   - **#1–#10 (Highest Weight)**: Exact literal subject, medium/style, and primary commercial concept. Must be uniquely tailored per file.
   - **#11–#25 (Visual Specifics)**: Exact colors, materials/textures, lighting, camera angle/framing.
   - **#26–#45 (Buyer Intent)**: Target industries and commercial uses (`skincare`, `packaging`, `hero banner`, `branding`, `e-commerce`).
@@ -139,7 +142,7 @@ Sebelum AI Vision QC, Upscayl 4x, dan post-processing dijalankan, pipeline menja
 
 | Check | Metode | Threshold Lolos | Tindakan jika Gagal / Lanjutan |
 |---|---|---|---|
-| **Sharpness** | Laplacian variance (grayscale / ROI non-putih untuk isolated) | `>= 100.0` (target `>= 300.0`) | `< 100.0` → Reject ke `rejected_ai_qa/` label `blurry`. Jika `100.0–299.9`, terapkan **Pre-Upscale Unsharp Mask** (`radius=1.0`, `amount=0.5`) pada staging copy sebelum Upscayl |
+| **Sharpness** | Laplacian variance (grayscale / ROI non-putih untuk isolated) | `>= 100.0` (target `>= 300.0`) | `< 100.0` → Reject ke `rejected_ai_qa/` label `blurry`. **Pre-Upscale Unsharp Mask sekarang OFF (v3.5)**: sharpen sebelum upscale AI memperbesar artefak → reject "excessive filtering" |
 | **White Background Uniformity** *(isolated only)* | Mean luminance & channel std dev pada area background putih eksterior | `mean >= 235.0` dan `std < 10.0` (skala 0–255) | Reject ke `rejected_ai_qa/` label `dirty_background` |
 | **Automatic White Matte Correction** *(isolated only)* | Pre-PyMatting studio flattening | Pixel dengan `R,G,B > 250` | Otomatis di-flatten menjadi `#FFFFFF` murni sebelum segmentasi & PyMatting |
 | **Halo Detection** *(isolated RGBA)* | Dilation `3px` di luar contour alpha (`alpha > 128`) & pengukuran spill/fringe RGB | Rata-rata intensitas `< 0.15` (skala 0–1) | Reject ke `rejected_ai_qa/` label `halo_detected` |
@@ -153,7 +156,10 @@ Sebelum AI Vision QC, Upscayl 4x, dan post-processing dijalankan, pipeline menja
 
 ```yaml
 upscaling:
-  pre_upscale_sharpen_enabled: true
+  skip_upscale_if_above_mp: 4.0      # v3.5: native >= 4 MP (2K download) is never AI-upscaled
+  target_max_megapixels: 9.0         # v3.5: 4x output Lanczos-downsampled to ~9 MP
+  models: {isolated: high-fidelity-4x, scene: high-fidelity-4x, fallback: high-fidelity-4x}
+  pre_upscale_sharpen_enabled: false # v3.5: OFF
   pre_upscale_sharpen_laplacian_threshold: 300.0
   pre_upscale_sharpen_radius: 1.0
   pre_upscale_sharpen_amount: 0.5
@@ -191,7 +197,10 @@ upload:
 - **Resolution**: `4 MP` to `100 MP`, **≤ 45 MB**, embedded **sRGB IEC61966-2.1** ICC profile on BOTH JPEGs and transparent PNGs.
 - **Isolated PNG Cleanup**: Fill tiny interior alpha pinholes (≤ 64 px), strip white matte fringes, zero RGB on transparent pixels, tight crop with 3% margin, auto-reupscale if under 4.0 MP.
 - **100% Zoom QC**: Reject soft edges, gray halos, pixel cracks, noise in white space, extra fingers, garbled text, and over-sharpened artifacts *before* upscaling.
-- **Portal Submission**: Classify GenAI assets as **Illustrations**, check **"Created using generative AI tools"**, and check **"People and Property are fictional"** when applicable.
+- **Portal Submission**: Submit as **Photos** only if the image is camera-plausible photoreal; otherwise **Illustrations**. Never Editorial / Illustrative Editorial. Always tick **"Created using generative AI tools"** and **"People and Property are fictional"**.
+- **Upscaling**: No quality-degrading upscaling (Section 12). Video: never upscale HD to 4K.
+- **AI Vectors**: Traced/AI vector files need an artboard of at least **15 MP**.
+- **Similar Content**: Max **3** similar iterations per concept.
 ---
 
 ## 10. Design Resource Formats (v3.4 — Overlay, Texture, Banner, Decor PNG, Icon)
@@ -210,3 +219,21 @@ Step 1 (`--research-all`) now also writes `prompts_design_assets_*.txt` with **5
 - Isolated subjects no longer have to be "ornate luxury": simple, clearly recognizable everyday/seasonal objects are valid as long as they are opaque and contrast strongly with `#FFFFFF`.
 - Scene prompts pick a recipe from the subject: `tabletop` (window light, 50mm), `outdoor` (aerial/landscape, wide angle, no window light) or `abstract` (bokeh/gradient backgrounds).
 - `--niche "<event>"` for an event already in season (e.g. Christmas in December) targets next year (backlog mode).
+
+---
+
+## 11. Step 1 AI Director Pass (Claude Opus 5.5 via Claude Code — subscription only)
+After Step 1 writes the 4 prompt files, `src/pipeline/stock_director.py` refines each one with the local `claude -p --model claude-opus-5-5` acting as an **Adobe Stock AI director** (commercial appeal, acceptance, IP/genAI compliance, copy space, anti-"Quality Issues" wording, title/keyword quality).
+- **Output**: `<file>_director.txt` next to the original (original kept). Entry IDs and `Batch Folder` / `Suggested File` / `Aspect Ratio` lines must stay byte-identical (Step 2 matches files by them); if validation fails the original is used.
+- **Language**: The whole output is **English** (prompts, notes, workflow text, `DIRECTOR NOTE :` lines).
+- **Run**: Double-clicking `Step1_Research_Prompts.command` runs `--research-all --director` and opens the `_director.txt` files. Add `--no-director` to skip. Existing files: `./run.sh --director-files <file.txt>`. Config: `director:` block in `config.yaml`.
+- **Billing guard (never beyond the monthly Claude subscription)**: requires `claude auth status` → `authMethod: claude.ai`, `apiProvider: firstParty`; strips `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / Bedrock / Vertex / Foundry vars from the subprocess; no fallback model; discards answers not from Opus ≥ 5.5; stops cleanly on usage-limit or auth errors. Each full Step 1 run = 4 Opus calls from the subscription quota. Turn off "extra usage" in claude.ai settings so overage can never be billed.
+
+---
+
+## 12. Resolution & Upscaling Policy (v3.5 — anti "Quality Issues")
+1. **Generate/download natively at 2K or higher**: Gemini → Nano Banana Pro + "Download full size"; Google Flow → 2K/4K download. 2K (≈2048×2048 ≈ 4.2 MP) already passes Adobe's 4 MP minimum with zero AI upscaling. Never use screenshots.
+2. **Step 2 rules**: raw ≥ 4 MP → no AI upscale (`skip_upscale_if_above_mp: 4.0`); raw < 2 MP → Step 2 logs a `LOW-RES SOURCE` warning (regenerate/re-download at 2K).
+3. **If a 1K source must be upscaled**: use only `high-fidelity-4x` (most faithful in a 4-model comparison; ultramix/standard/remacri invent crosshatch & waxy texture), no pre-sharpen, then Lanczos-downsample to **~9 MP** so leftover artifacts disappear at 100% zoom while staying > 4 MP after tight crop.
+4. **Before saving any generation**: inspect at 100–200% zoom; regenerate if textures look smeared, waxy, plastic, noisy, or highlights are blown.
+

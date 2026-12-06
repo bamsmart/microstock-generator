@@ -25,6 +25,7 @@ from xml.sax.saxutils import escape as xml_escape
 from .config import PipelineConfig
 from .logger import redact_secrets
 from .manifest import ManifestManager, calculate_file_hash
+from .outcomes import ReviewOutcomes, style_from_prompt
 
 UPLOADABLE_EXTS = {".jpg", ".jpeg", ".png", ".mp4", ".mov"}
 
@@ -418,6 +419,35 @@ class AdobeSFTPUploader:
 
         return uploaded, failed, uploaded_names
 
+    @staticmethod
+    def _log_pending_reviews(
+        base_dir: Path,
+        sent: List[Tuple[Path, Path]],
+        uploaded_names: List[str],
+        log_callback=print,
+    ) -> None:
+        """Feedback loop: mark each uploaded file 'pending' in .review_outcomes.json (see --import-review)."""
+        try:
+            outcomes = ReviewOutcomes.for_base_dir(Path(base_dir))
+            done = set(uploaded_names)
+            manifests: Dict[Path, ManifestManager] = {}
+            for file_path, manifest_path in sent:
+                if file_path.name not in done:
+                    continue
+                man = manifests.setdefault(manifest_path, ManifestManager(manifest_path))
+                rec = man.get_record_by_output_name(file_path.name) or {}
+                batch = manifest_path.parent.parent.name if manifest_path.parent.name == "result" else manifest_path.parent.name
+                outcomes.record_upload(
+                    file_path.name,
+                    asset_type=str(rec.get("asset_type", "")),
+                    batch=batch,
+                    style=style_from_prompt(str(rec.get("prompt", ""))),
+                    title=str(rec.get("title", "")),
+                )
+            outcomes.save()
+        except Exception as e:  # never break an upload because of the log
+            log_callback(f"⚠️ Could not log pending reviews: {redact_secrets(str(e))}")
+
     def upload_pending(
         self,
         base_dir: Path,
@@ -530,6 +560,9 @@ class AdobeSFTPUploader:
                 "dry_run": False,
                 "staggered": use_staggered,
             }
+
+        if uploaded > 0:
+            self._log_pending_reviews(base_dir, batch_to_send, uploaded_names, log_callback=log_callback)
 
         if use_staggered and state is not None and uploaded > 0:
             state.record_upload(uploaded_names, interval_hours=interval_hours)

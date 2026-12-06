@@ -70,6 +70,10 @@ EVERGREEN_NICHES: List[str] = [
     "abstract premium textures and backgrounds", "kitchenware and cooking utensils", "pet care products",
     "medical, pharmacy and wellness supplies", "renewable energy and eco technology", "festive tableware and party supplies",
     "spa, aromatherapy and self-care rituals", "stationery, planners and desk organization", "fresh fruit and vegetable produce",
+    # Adobe Stock high-demand AI categories (Dec 2026 research, adobe_stock_rules.HIGH_DEMAND_AI_CATEGORIES)
+    "cybersecurity, data privacy and supply chain concepts shown with real objects",
+    "specific industry and technical trade close-ups", "healthcare equipment and clinic spaces without people",
+    "local sustainable farming and refill culture",
 ]
 
 

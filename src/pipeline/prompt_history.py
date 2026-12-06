@@ -120,8 +120,9 @@ class PromptHistory:
         raw_prompt: str,
         asset_type: str,
         variant_key: Optional[str] = None,
+        style: Optional[str] = None,
     ) -> Dict[str, Any]:
-        return {
+        entry = {
             "date": datetime.now().isoformat(timespec="seconds"),
             "asset_type": asset_type,
             "subject": subject,
@@ -130,6 +131,21 @@ class PromptHistory:
             "subject_tokens": sorted(content_tokens(subject)),
             "sig_tokens": sorted(content_tokens(self._signature_text(subject, theme, raw_prompt))),
         }
+        if style:
+            entry["style"] = style
+        return entry
+
+    def style_history(self, extra_pool: Optional[List[Dict[str, Any]]] = None) -> Dict[str, List[str]]:
+        """Per-subject list of styles already used (for adobe_stock_rules.pick_styles, max 3 per subject)."""
+        out: Dict[str, List[str]] = {}
+        for e in list(self.entries) + list(extra_pool or []):
+            style = e.get("style")
+            if not style:
+                continue
+            key = re.sub(r"\s+", " ", str(e.get("subject", "")).strip().lower())
+            if key and style not in out.setdefault(key, []):
+                out[key].append(style)
+        return out
 
     def add(self, entry: Dict[str, Any]):
         self.entries.append(entry)

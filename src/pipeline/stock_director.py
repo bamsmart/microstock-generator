@@ -115,10 +115,12 @@ For EACH prompt entry, improve:
    In NEGATIVE PROMPT include: oversharpened, over-processed, plastic CGI render, waxy
    smeared texture, blown highlights, noise, jpeg artifacts.
 6. TITLE & KEYWORD QUALITY - if an entry has a title-like line, KEYWORD HINTS
-   or similar metadata, make it buyer-search oriented: title 70-200 chars of
-   plain descriptive English (no keyword stuffing, no brand names), keywords
-   ordered by importance, the most important 10 first, no trademarks, no
-   repeated words, max 49.
+   or similar metadata, make it buyer-search oriented: title under 70 chars
+   of plain descriptive English (no keyword stuffing, no brand names),
+   keywords ordered by importance, the most important 10 first, no
+   trademarks, no repeated words, max 49. Never use government agency names,
+   fictional characters, artist or real-person names, or wording tied to a
+   newsworthy real event.
 
 STRICT OUTPUT RULES (the file is parsed by software):
 - Return ONLY the full refined sheet as plain text. No markdown fences, no

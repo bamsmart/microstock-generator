@@ -25,6 +25,7 @@ except ImportError:
 
 from .config import PipelineConfig
 from .quantitative_qc import check_icc_color_profile, detect_outer_contour_halo_intensity
+from .text_detector import detect_text
 
 Image.MAX_IMAGE_PIXELS = 250_000_000
 
@@ -292,6 +293,17 @@ class TechnicalValidator:
 
         except Exception as e:
             results["errors"].append(f"Failed to read image file: {e}")
+
+        # Text-in-image gate: AI fake lettering on labels/books/screens is a common Adobe refusal
+        if getattr(self.config, "text_detection_enabled", True) and not results["errors"]:
+            td = detect_text(file_path, min_confidence=float(getattr(self.config, "text_min_confidence", 0.5)))
+            results["stats"]["text_backend"] = td["backend"]
+            if td["has_text"]:
+                msg = f"text_detected: {', '.join(td['tokens'][:6])} (AI lettering/text in image)"
+                if getattr(self.config, "text_reject", True):
+                    results["errors"].append(msg)
+                else:
+                    results["warnings"].append(msg)
 
         results["is_valid"] = len(results["errors"]) == 0
         return results

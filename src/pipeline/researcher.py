@@ -33,7 +33,20 @@ from .design_assets import (
     design_seeds_for_event,
 )
 from .llm_router import FreeTierLLMRouter, build_ssl_context
+from .adobe_stock_rules import (
+    DEMAND_PROMPT_LINE,
+    HIGH_DEMAND_AI_CATEGORIES,
+    NICHE_DRILL_PROMPT_LINE,
+    PAGE_ONE_TRENDS_DEC2026,
+    drill_niche,
+    pick_styles,
+)
 from .prompt_history import PromptHistory
+from .market_signals import (
+    MarketSignalClient,
+    filter_and_rank_niches,
+    format_market_brief,
+)
 from .prompt_library import (
     ISOLATED_VARIANTS,
     NEGATIVE_PROMPT_ISOLATED,
@@ -189,6 +202,46 @@ ADOBE_HIGH_DEMAND_TRENDS_LINE = (
 )
 
 
+# Design formats where an illustration style rotation makes sense (overlays/textures/icons keep their own look)
+STYLE_ROTATION_DESIGN_FORMATS = {"decor_png", "banner_bg"}
+
+
+def demand_categories_summary() -> str:
+    """One-line summary of Adobe Stock high-demand AI categories for research briefs."""
+    return "; ".join(f"{c['category']} ({c['examples']})" for c in HIGH_DEMAND_AI_CATEGORIES)
+
+
+def niche_drill_line(niche_focus: Optional[str]) -> str:
+    """Turn a generic user niche into atom-niche suggestions (empty when no ladder matches)."""
+    if not niche_focus:
+        return ""
+    atoms = drill_niche(niche_focus)
+    if not atoms:
+        return ""
+    return "Drill the niche down to these atom niches (buyer situations), not the generic topic: " + "; ".join(atoms) + "\n"
+
+
+def apply_style_rotation(
+    prompt: str,
+    subject: str,
+    kind: str,
+    history: "PromptHistory",
+    session_entries: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[Optional[str], str]:
+    """
+    Per-subject style rotation (Adobe 'Similar Content' guard): returns (prompt_with_style, style).
+    Returns (None, "") when this subject already used ADOBE_MAX_SIMILAR_ITERATIONS styles.
+    """
+    used = history.style_history(extra_pool=session_entries)
+    picks = pick_styles(subject, kind, n=1, used=used)
+    if not picks:
+        return None, ""
+    style = picks[0]
+    if style.lower() in (prompt or "").lower():
+        return prompt, style
+    return f"{(prompt or '').rstrip(' .')}. Style: {style}", style
+
+
 def is_commercial_trend_signal(topic: str) -> bool:
     """Filter out sports scores, weather, crime, politics, and non-commercial news noise from RSS trends."""
     t = (topic or "").strip()
@@ -226,8 +279,60 @@ def fetch_google_trends_rss(geo: str = "US", max_items: int = 12, timeout: int =
 class HighDemandResearcher:
     """Researches high-demand microstock topics (3-4 months ahead) with 120-day anti-repeat memory."""
 
-    def __init__(self, llm_router: Optional[FreeTierLLMRouter] = None):
+    def __init__(
+        self,
+        llm_router: Optional[FreeTierLLMRouter] = None,
+        market_client: Optional[MarketSignalClient] = None,
+        market_filter_enabled: bool = True,
+        market_min_opportunity: float = 42.0,
+    ):
         self.llm = llm_router or FreeTierLLMRouter()
+        self.market_client = market_client
+        self.market_filter_enabled = bool(market_filter_enabled)
+        self.market_min_opportunity = float(market_min_opportunity)
+
+    def _apply_market_niche_filter(
+        self,
+        candidates: List[Any],
+        key_fn=str,
+        media_type: str = "photo",
+        min_keep: int = 1,
+        log_callback=print,
+    ) -> Tuple[List[Any], List[Dict[str, Any]], str]:
+        """Run Task 2-3 Market Signal evaluation & niche filtering within strict quota caps."""
+        if not self.market_client or not self.market_client.is_available():
+            return candidates, [], ""
+
+        provs = ", ".join(self.market_client.configured_providers())
+        log_callback(f"\n📈 Evaluating niche demand & competition via Market Signals ({provs})...")
+        res = filter_and_rank_niches(
+            candidates=candidates,
+            client=self.market_client,
+            key_fn=key_fn,
+            media_type=media_type,
+            min_opportunity_score=self.market_min_opportunity,
+            filter_enabled=self.market_filter_enabled,
+            min_keep=min_keep,
+        )
+        sigs = res["signals"]
+        for s in sigs:
+            cache_tag = " [cache]" if s.cached else ""
+            dl_txt = f" | avg_dl={s.avg_downloads:,.0f}" if s.avg_downloads is not None else ""
+            log_callback(
+                f"   • {s.query:28s} | {s.provider:12s} | supply={s.total_results:>8,}{dl_txt} | "
+                f"opp={s.opportunity_score:>4.0f}/100 ({s.verdict}){cache_tag}"
+            )
+        if res["dropped"]:
+            dropped_names = ", ".join(f"{sig.query} ({sig.opportunity_score:.0f})" for _, sig in res["dropped"])
+            log_callback(f"   🧹 Filtered out {len(res['dropped'])} weak/saturated niche(s): {dropped_names}")
+        for warn in self.market_client.limit_warnings:
+            log_callback(f"   🛡️  Quota Guard: {warn}")
+        log_callback(
+            f"   📊 Market API usage this run: {self.market_client.live_queries_this_run}/"
+            f"{self.market_client.max_queries_per_run} live | {self.market_client.cache_hits_this_run} cache hit(s)"
+        )
+        brief = format_market_brief(sigs)
+        return res["selected"], [s.to_dict() for s in sigs], brief
 
     @staticmethod
     def _log_and_save_prompt_validation(
@@ -319,6 +424,14 @@ class HighDemandResearcher:
         else:
             log_callback("   ℹ️ Live RSS unavailable/offline — using H-90..H-120 seasonal + daily evergreen signals.")
 
+        rotating_niches, _market_signals_out, market_brief = self._apply_market_niche_filter(
+            rotating_niches,
+            key_fn=str,
+            media_type="photo",
+            min_keep=2,
+            log_callback=log_callback,
+        )
+
         # Prioritize high-converting Isolated PNGs (~67% isolated / ~33% scene) aligned with proven sales
         n_scene = max(1, count // 3) if count >= 3 else (count // 2)
         n_isolated = count - n_scene
@@ -363,6 +476,8 @@ class HighDemandResearcher:
                 "with the whole object in natural sharp focus edge-to-edge (not oversharpened, no plastic CGI render look), "
                 "centered full uncropped silhouette with 12% clean pure-white margin on all sides, no drop shadows, no cast shadows, no contact shadow, "
                 "no floor reflection, clean noise-free surfaces, no grain, no floating particles, no props, no text, no logos, no watermarks'.\n"
+                f"7. {DEMAND_PROMPT_LINE}\n"
+                f"8. {NICHE_DRILL_PROMPT_LINE}\n"
                 "Respond ONLY in valid JSON with key 'prompts' containing a list of objects:\n"
                 '{"prompts": [{"asset_type": "scene"|"isolated", "aspect_ratio": "3:2"|"1:1", '
                 '"subject": "concise 3-6 word subject name", "theme": "...", "buyer": "...", '
@@ -384,8 +499,11 @@ class HighDemandResearcher:
                 f"Target commercial buyer window (3-4 months ahead, H-{horizon_days_min} to H-{horizon_days_max}): {window_label}\n"
                 f"Upcoming high-demand seasonal themes: {seasonal_summary}\n"
                 f"Today's rotating evergreen commercial verticals: {', '.join(rotating_niches)}\n"
+                f"Adobe Stock high-demand AI categories: {demand_categories_summary()}\n"
                 f"Current public trend signals (commercial-safe concepts only): {trend_summary}\n"
+                f"{market_brief}"
                 f"{niche_line}"
+                f"{niche_drill_line(niche_focus)}"
                 f"{avoid_line}"
                 f"Generate exactly {n_scene} 'scene' prompts (3:2) and {n_isolated} 'isolated' prompts (1:1). "
                 "COHESIVE SET STRATEGY (FOR HIGHER MULTI-ASSET SALES & ZERO SIMILAR CONTENT): "
@@ -432,6 +550,13 @@ class HighDemandResearcher:
                     raw_fn_slug = str(item.get("filename_slug", "")).strip() or f"{folder_slug}_{idx:02d}"
                     suggested_filename = sanitize_filename(raw_fn_slug, ext=ext, max_len=30)
                     cleaned_prompt = _clean_prompt_forbidden(raw_prompt, asset_type=a_type)
+                    used_style = ""
+                    if a_type == "scene":
+                        styled, used_style = apply_style_rotation(cleaned_prompt, subject, "photo", history, session_entries)
+                        if styled is None:
+                            log_callback(f"   ⏭️  Skipped '{subject}': already 3 styles/angles (Adobe similar-content limit)")
+                            continue
+                        cleaned_prompt = styled
                     candidate_entry = {
                         "asset_type": a_type,
                         "aspect_ratio": "1:1" if a_type == "isolated" else "3:2",
@@ -451,7 +576,7 @@ class HighDemandResearcher:
                         continue
 
                     target_bucket.append(candidate_entry)
-                    session_entries.append(history.make_entry(subject, theme, raw_prompt, a_type))
+                    session_entries.append(history.make_entry(subject, theme, raw_prompt, a_type, style=used_style))
 
                 log_callback(
                     f"   ✅ Accepted {len(scene_prompts) + len(isolated_prompts)} unique prompt(s) via Free-Tier provider: {provider_used}"
@@ -1022,6 +1147,14 @@ class HighDemandResearcher:
         else:
             log_callback("   ℹ️ Live RSS unavailable/offline — using H-60..H-120 seasonal + video evergreen signals.")
 
+        rotating_niches, _video_market_signals, video_market_brief = self._apply_market_niche_filter(
+            rotating_niches,
+            key_fn=str,
+            media_type="video",
+            min_keep=2,
+            log_callback=log_callback,
+        )
+
         video_prompts: List[Dict[str, str]] = []
         session_entries: List[Dict[str, Any]] = []
         provider_used = "offline_video_library"
@@ -1077,8 +1210,12 @@ class HighDemandResearcher:
                 f"Target commercial buyer window (H-{horizon_days_min} to H-{horizon_days_max}): {window_label}\n"
                 f"Upcoming high-demand seasonal themes: {seasonal_summary}\n"
                 f"Today's rotating video verticals: {', '.join(rotating_niches)}\n"
+                f"Adobe Stock page-one video demand (gen-AI filter): {'; '.join(PAGE_ONE_TRENDS_DEC2026['video'])}\n"
                 f"Current public trend signals: {trend_summary}\n"
+                f"{video_market_brief}"
                 f"{niche_line}"
+                f"{niche_drill_line(niche_focus)}"
+                f"{NICHE_DRILL_PROMPT_LINE}\n"
                 f"{cat_line}\n"
                 f"{avoid_line}"
                 f"Generate exactly {count} distinct, never-repeated Google Flow (Veo) commercial video prompts."
@@ -1373,14 +1510,27 @@ class HighDemandResearcher:
         end_target = ref_today + timedelta(days=horizon_days_max)
         window_label = f"{start_target.strftime('%b %Y')} - {end_target.strftime('%b %Y')}"
 
+        pool_count = (
+            min(events_count + 3, 8)
+            if (self.market_client and self.market_client.is_available() and not niche_focus)
+            else events_count
+        )
         selected_events = select_daily_global_events(
-            count=events_count,
+            count=pool_count,
             history=event_history,
             today=ref_today,
             horizon_min_days=horizon_days_min,
             horizon_max_days=horizon_days_max,
             niche_focus=niche_focus,
         )
+        selected_events, _event_market_signals, event_market_brief = self._apply_market_niche_filter(
+            selected_events,
+            key_fn=lambda e: e["name"],
+            media_type="photo",
+            min_keep=events_count,
+            log_callback=log_callback,
+        )
+        selected_events = selected_events[:events_count]
 
         regions = daily_trend_regions(today=ref_today, n=2)
         log_callback(
@@ -1505,6 +1655,10 @@ class HighDemandResearcher:
                     f"Region & Category: {ev['region']} | {ev['category']}\n"
                     f"Target Buyers: {ev_buyer}\n"
                     f"Global Trend Signals ({', '.join(regions)}): {trend_summary}\n"
+                    f"{event_market_brief}"
+                    f"Adobe Stock page-one demand (gen-AI): video = {'; '.join(PAGE_ONE_TRENDS_DEC2026['video'][:4])}; "
+                    f"illustration = {'; '.join(PAGE_ONE_TRENDS_DEC2026['illustration'])}\n"
+                    f"{NICHE_DRILL_PROMPT_LINE}\n"
                     f"{vid_rule}\n"
                     f"{avoid_line}"
                     f"Generate EXACTLY {per_type_count} 'scene' prompts, {per_type_count} 'isolated' prompts, "
@@ -1558,6 +1712,10 @@ class HighDemandResearcher:
                                 "prompt": _clean_prompt_forbidden(raw_prompt, asset_type="scene"),
                                 "negative_prompt": NEGATIVE_PROMPT_SCENE,
                             }
+                            styled, scn_style = apply_style_rotation(entry["prompt"], subject, "photo", history, session_entries)
+                            if styled is None:
+                                continue
+                            entry["prompt"] = styled
                             llm_issues = validate_single_prompt(entry)
                             if llm_issues:
                                 log_callback(
@@ -1565,7 +1723,7 @@ class HighDemandResearcher:
                                 )
                                 continue
                             ev_scene.append(entry)
-                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "scene"))
+                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "scene", style=scn_style))
 
                         elif a_type == "isolated":
                             if len(ev_isolated) >= per_type_count:
@@ -1608,6 +1766,14 @@ class HighDemandResearcher:
                             if history.is_duplicate(subject, ev_name, raw_prompt, f"design:{fmt}", extra_pool=session_entries):
                                 continue
                             entry = _make_design_entry(fmt, subject, raw_prompt)
+                            dsg_style = ""
+                            if fmt in STYLE_ROTATION_DESIGN_FORMATS:
+                                styled, dsg_style = apply_style_rotation(
+                                    entry["prompt"], subject, "illustration", history, session_entries
+                                )
+                                if styled is None:
+                                    continue
+                                entry["prompt"] = styled
                             llm_issues = validate_single_prompt(entry)
                             if llm_issues:
                                 log_callback(
@@ -1615,7 +1781,7 @@ class HighDemandResearcher:
                                 )
                                 continue
                             ev_design.append(entry)
-                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, f"design:{fmt}"))
+                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, f"design:{fmt}", style=dsg_style))
 
                         else:
                             if len(ev_video) >= per_type_count:

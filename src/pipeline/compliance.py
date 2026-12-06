@@ -6,6 +6,8 @@ Strictly checks and sanitizes titles, keywords, and filenames according to micro
 import re
 from typing import List, Tuple
 
+from .adobe_stock_rules import audit_prompt
+
 # Prohibited keywords, artist names, brands, and spam phrases
 FORBIDDEN_KEYWORDS = {
     # AI buzzwords prohibited in Title/Keywords
@@ -153,6 +155,10 @@ def lint_commercial_prompt(prompt: str, asset_type: str = "scene") -> Tuple[str,
     warnings: List[str] = []
     cleaned = prompt.strip()
 
+    # Adobe Stock gen-AI rulebook: IP/newsworthy terms, CGI over-processing words, artifact risk
+    cleaned, _rules_warn = audit_prompt(cleaned)
+    warnings.extend(_rules_warn)
+
     # 1. Remove "in the style of <artist/reference>" phrases (strict Adobe Stock GenAI violation)
     style_pattern = re.compile(r",?\s*\bin the style of\s+[^,.;]+", re.IGNORECASE)
     if style_pattern.search(cleaned):
@@ -218,6 +224,10 @@ def lint_video_prompt(prompt: str, video_category: str = "motion_bg") -> Tuple[s
     """
     warnings: List[str] = []
     cleaned = (prompt or "").strip()
+
+    # Adobe Stock gen-AI rulebook: IP/newsworthy terms, CGI over-processing words, artifact risk
+    cleaned, _rules_warn = audit_prompt(cleaned)
+    warnings.extend(_rules_warn)
 
     style_pattern = re.compile(r",?\s*\bin the style of\s+[^,.;]+", re.IGNORECASE)
     if style_pattern.search(cleaned):

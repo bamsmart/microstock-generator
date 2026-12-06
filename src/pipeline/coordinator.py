@@ -23,6 +23,7 @@ except ImportError:
 
 from .design_assets import is_fx_folder
 from .compliance import sanitize_filename
+from .adobe_stock_rules import adobe_content_type, audit_metadata, upscale_risk, video_upscale_risk
 from .config import PipelineConfig, load_config
 from .dedup import (
     PortfolioIndex,
@@ -1034,11 +1035,10 @@ class PipelineCoordinator:
                 self.log(f"  ⏭️  Raw already {raw_mp:.2f} MP (>= {skip_above_mp:.1f} MP) — skipping 4x upscale: {img.name}")
                 shutil.copy2(img, upscaled_folder / img.name)
             else:
-                if 0 < raw_mp < 2.0:
-                    self.log(
-                        f"  ⚠️ LOW-RES SOURCE {raw_mp:.2f} MP: {img.name} needs 4x AI upscaling (main cause of Adobe "
-                        "'Quality Issues' rejects). Prefer re-downloading at 2K/full size from Gemini/Flow."
-                    )
+                if raw_mp > 0:
+                    _sc = int(getattr(self.config, "upscale_scale", 4) or 4)
+                    for _uw in upscale_risk(rw, rh, rw * _sc, rh * _sc):
+                        self.log(f"  ⚠️ {img.name}: {_uw} (main cause of Adobe 'Quality Issues' rejects)")
                 imgs_needing_upscale.append(img)
 
         if not imgs_needing_upscale:
@@ -1253,6 +1253,13 @@ class PipelineCoordinator:
                 title = meta.get("title", "")
                 keywords = meta.get("keywords", [])
                 category_id = meta.get("category_id", 8)
+
+                # Adobe Stock gen-AI rulebook: drop IP / gen-AI label terms, cap keywords, short title
+                _ct = "photo" if adobe_content_type(img_type, prompt_hint or "") == "Photos" else "illustration"
+                title, keywords, md_warn = audit_metadata(
+                    title, keywords, content_type=_ct, max_keywords=self.config.max_keywords
+                )
+                val_res["warnings"].extend(md_warn)
 
                 # Keyword Cannibalization Audit + Auto-Diversification (before embedding & CSV)
                 kw_match = portfolio_index.find_keyword_overlap(
@@ -1680,6 +1687,15 @@ class PipelineCoordinator:
                 title = meta.get("title", "")
                 keywords = meta.get("keywords", [])
                 category_id = meta.get("category_id", 8)
+
+                # Adobe Stock gen-AI rulebook on video metadata (before CSV)
+                title, keywords, md_warn = audit_metadata(
+                    title, keywords, content_type="video", max_keywords=self.config.max_keywords
+                )
+                val_res["warnings"].extend(md_warn)
+                _vup = video_upscale_risk(int(probe.get("height") or 0), int(out_probe.get("height") or 0))
+                if _vup:
+                    val_res["warnings"].append(_vup)
 
                 kw_match = portfolio_index.find_keyword_overlap(
                     keywords,
