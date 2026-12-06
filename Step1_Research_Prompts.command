@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Step 1 (1-Click): Daily Global Event Research (3 Tool-Specific Prompt Files)
+# Step 1 (1-Click): Daily Global Event Research (4 Tool-Specific Prompt Files)
 # Rotates 5 Global Events daily (45-day event cooldown + 120-day subject memory)
-# and exports 3 separate prompt .txt files (+ 1 .json backup):
-#   1. prompts_scene_jpg_*.txt    (Scene .jpg -> Gemini)
-#   2. prompts_isolated_png_*.txt (Isolated .png -> Google Flow)
-#   3. prompts_video_mov_*.txt    (Video .mov -> Google Flow)
+# and exports 4 separate prompt .txt files (+ 1 .json backup):
+#   1. prompts_scene_jpg_*.txt     (Scene .jpg -> Gemini)
+#   2. prompts_isolated_png_*.txt  (Isolated .png -> Google Flow)
+#   3. prompts_video_mov_*.txt     (Video .mov -> Google Flow)
 #   4. prompts_design_assets_*.txt (Overlay / Texture / Banner / Decor PNG / Icon)
 # Then the Adobe Stock AI Director (Claude Opus 5.5 via Claude Code, subscription
-# only - never API billing) refines each file into *_director.txt. If the
-# subscription is unavailable or the limit is reached, the original files are kept.
+# only - never API billing) refines each file into *_director.txt and removes the
+# superseded original .txt. If the subscription is unavailable or the limit is
+# reached, the original files are kept.
 # Skip the director: ./Step1_Research_Prompts.command --no-director
 # ==============================================================================
 

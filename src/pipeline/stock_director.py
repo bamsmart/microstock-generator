@@ -15,9 +15,11 @@ Billing guard (never spend beyond the monthly subscription):
   * A usage-limit / auth error stops the whole pass cleanly (remaining files are
     left untouched) instead of retrying.
 
-The original .txt is never modified. The refined copy is written next to it as
-`<original_stem>_director.txt`. Batch Folder / Suggested File / IDs are
-validated so Step 2 filename matching keeps working.
+When the refined copy `<original_stem>_director.txt` is written and validated,
+the superseded original `.txt` is removed so only one prompt sheet per type
+remains (if the director fails or stops, the original `.txt` is kept).
+Batch Folder / Suggested File / IDs are validated so Step 2 filename
+matching keeps working.
 """
 
 from __future__ import annotations
@@ -324,6 +326,9 @@ def refine_file(
 
     out = director_output_path(src)
     out.write_text(refined, encoding="utf-8")
+    # Remove the superseded original .txt so only the refined _director.txt remains.
+    if out != src:
+        src.unlink(missing_ok=True)
     res.output = out
     res.ok = True
     res.message = "OK"

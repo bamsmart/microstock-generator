@@ -66,7 +66,7 @@ def test_writes_director_file_on_opus(tmp_path, monkeypatch):
     monkeypatch.setattr(sd.subprocess, "run", _fake_run({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}, payload))
     run = sd.run_director([f], claude_bin=__file__, log=lambda m: None)
     out = sd.director_output_path(f)
-    assert run.ok and out.exists() and "golden bokeh" in out.read_text()
+    assert run.ok and out.exists() and not f.exists() and "golden bokeh" in out.read_text()
 
 
 def test_discards_non_opus_answer_and_stops(tmp_path, monkeypatch):
