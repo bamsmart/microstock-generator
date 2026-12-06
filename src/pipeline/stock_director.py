@@ -122,6 +122,15 @@ For EACH prompt entry, improve:
    fictional characters, artist or real-person names, or wording tied to a
    newsworthy real event.
 
+6. VIDEO PROMPTS (Google Flow / Veo — expensive per generation, zero wasted credits):
+   NEVER keep or invent financial charts, graphs, dashboards, stock tickers,
+   spreadsheets, screens/monitors with UI, calendars, clocks, signage, book
+   pages, keyboards, close-up hands, or anything that causes rendered numbers
+   or letters (garbled digits fail OCR & Adobe QC). Rewrite any such video
+   entry into purely visual, text-free, number-free continuous motion (locked
+   tripod, ultra-slow dolly or glide, no cuts, no morphing, and always end with
+   "no text, no numbers, no digits, no labels, no logos, no watermarks").
+
 STRICT OUTPUT RULES (the file is parsed by software):
 - Return ONLY the full refined sheet as plain text. No markdown fences, no
   preamble, no closing remarks.
@@ -131,8 +140,9 @@ STRICT OUTPUT RULES (the file is parsed by software):
   BYTE-IDENTICAL: "Batch Folder", "Suggested File", "Aspect Ratio", "Format",
   "Tool". Do not add or remove entries.
 - You may rewrite: the one-line subject after the ID, "PROMPT (COPY BELOW):"
-  text, "NEGATIVE PROMPT" text, "KEYWORD HINTS", "Target Buyer" / "Buyer Use".
-- After each entry's NEGATIVE PROMPT (or KEYWORD HINTS line if present) add
+  or "PROMPT (COPY TO GOOGLE FLOW):" text, "NEGATIVE PROMPT" / "AVOID / EXCLUDE"
+  text, "KEYWORD HINTS", "Target Buyer" / "Buyer Use".
+- After each entry's NEGATIVE PROMPT / AVOID / EXCLUDE (or KEYWORD HINTS line if present) add
   exactly one line starting with "DIRECTOR NOTE :" - a short note in
   English (max 25 words) on what you changed and why it sells / passes
   review.
@@ -143,6 +153,7 @@ STRICT OUTPUT RULES (the file is parsed by software):
 
 ID_RE = re.compile(r"^\[([A-Z]{1,3}\d{2,3})\]", re.MULTILINE)
 LOCKED_LINE_RE = re.compile(r"^(Batch Folder|Suggested File|Aspect Ratio)\s*:.*$", re.MULTILINE)
+PROMPT_MARKER_RE = re.compile(r"^PROMPT \(COPY (?:BELOW|TO GOOGLE FLOW)\):$", re.MULTILINE)
 
 
 @dataclass
@@ -246,7 +257,7 @@ def validate_refined(original: str, refined: str) -> List[str]:
     new_lines = [m.group(0).strip() for m in LOCKED_LINE_RE.finditer(refined)]
     if orig_lines != new_lines:
         problems.append("Baris Batch Folder / Suggested File / Aspect Ratio berubah")
-    if orig_ids and refined.count("PROMPT (COPY BELOW):") < original.count("PROMPT (COPY BELOW):"):
+    if orig_ids and len(PROMPT_MARKER_RE.findall(refined)) < len(PROMPT_MARKER_RE.findall(original)):
         problems.append("Ada blok PROMPT yang hilang")
     return problems
 
@@ -265,8 +276,8 @@ def refine_file(
     """Refine one file. Returns (result, stop_all) - stop_all on usage/auth errors."""
     res = DirectorResult(source=src)
     original = src.read_text(encoding="utf-8")
-    if "PROMPT (COPY BELOW):" not in original:
-        res.message = "Bukan file prompt (tidak ada 'PROMPT (COPY BELOW):'), dilewati"
+    if not PROMPT_MARKER_RE.search(original):
+        res.message = "Bukan file prompt (tidak ada blok 'PROMPT (COPY ...):'), dilewati"
         return res, False
 
     cmd = [

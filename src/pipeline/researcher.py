@@ -42,6 +42,7 @@ from .adobe_stock_rules import (
     pick_styles,
 )
 from .prompt_history import PromptHistory
+from .outcomes import feedback_prompt_line, load_feedback_for_dirs
 from .market_signals import (
     MarketSignalClient,
     filter_and_rank_niches,
@@ -51,7 +52,6 @@ from .prompt_library import (
     ISOLATED_VARIANTS,
     NEGATIVE_PROMPT_ISOLATED,
     NEGATIVE_PROMPT_SCENE,
-    SCENE_VARIANTS,
     assess_isolation_risk,
     build_offline_isolated_prompt,
     build_offline_scene_prompt,
@@ -64,6 +64,7 @@ from .prompt_library import (
 from .video_prompt_library import (
     VIDEO_CATEGORIES,
     VIDEO_NEGATIVE_HINTS,
+    assess_video_qa_risk,
     daily_video_niche_rotation,
     generate_offline_video_candidates,
 )
@@ -221,6 +222,19 @@ def niche_drill_line(niche_focus: Optional[str]) -> str:
     return "Drill the niche down to these atom niches (buyer situations), not the generic topic: " + "; ".join(atoms) + "\n"
 
 
+# Review-outcome feedback loaded once per research run (see _load_review_feedback)
+_REVIEW_FEEDBACK: Dict[str, Any] = {}
+
+
+def _load_review_feedback(output_dir: Path) -> str:
+    """Read your own Adobe review results (base dir = prompts dir or its parent) -> prompt line."""
+    global _REVIEW_FEEDBACK
+    out = Path(output_dir)
+    fb = load_feedback_for_dirs([out, out.parent])
+    _REVIEW_FEEDBACK = fb or {}
+    return feedback_prompt_line(fb)
+
+
 def apply_style_rotation(
     prompt: str,
     subject: str,
@@ -233,7 +247,17 @@ def apply_style_rotation(
     Returns (None, "") when this subject already used ADOBE_MAX_SIMILAR_ITERATIONS styles.
     """
     used = history.style_history(extra_pool=session_entries)
-    picks = pick_styles(subject, kind, n=1, used=used)
+    weak = [w for w in _REVIEW_FEEDBACK.get("weak_styles", []) if w]
+    if weak:
+        # Styles Adobe keeps refusing count as "used" so the rotation skips them
+        key = re.sub(r"\s+", " ", (subject or "").strip().lower())
+        used = {k: list(v) for k, v in (used or {}).items()}
+        used[key] = list(used.get(key, [])) + [w for w in weak if w not in used.get(key, [])]
+        picks = pick_styles(subject, kind, n=1, used=used)
+        if not picks:  # every style weak for this subject: fall back to the normal rotation
+            picks = pick_styles(subject, kind, n=1, used=history.style_history(extra_pool=session_entries))
+    else:
+        picks = pick_styles(subject, kind, n=1, used=used)
     if not picks:
         return None, ""
     style = picks[0]
@@ -393,6 +417,7 @@ class HighDemandResearcher:
             output_dir / "prompt_history.json",
             retention_days=history_retention_days,
         )
+        review_feedback_line = _load_review_feedback(output_dir)
 
         window_label, seasonal_themes = get_upcoming_seasonal_themes(
             today=ref_today,
@@ -478,6 +503,7 @@ class HighDemandResearcher:
                 "no floor reflection, clean noise-free surfaces, no grain, no floating particles, no props, no text, no logos, no watermarks'.\n"
                 f"7. {DEMAND_PROMPT_LINE}\n"
                 f"8. {NICHE_DRILL_PROMPT_LINE}\n"
+                f"{review_feedback_line}"
                 "Respond ONLY in valid JSON with key 'prompts' containing a list of objects:\n"
                 '{"prompts": [{"asset_type": "scene"|"isolated", "aspect_ratio": "3:2"|"1:1", '
                 '"subject": "concise 3-6 word subject name", "theme": "...", "buyer": "...", '
@@ -1115,6 +1141,7 @@ class HighDemandResearcher:
             output_dir / "video_prompt_history.json",
             retention_days=history_retention_days,
         )
+        review_feedback_line = _load_review_feedback(output_dir)
 
         window_label, seasonal_themes = get_upcoming_seasonal_themes(
             today=ref_today,
@@ -1177,8 +1204,13 @@ class HighDemandResearcher:
                 "   NEVER use whip pan, handheld shake, fast cuts, montage, or rapid zoom.\n"
                 "3. 5TH-SECOND THUMBNAIL STABILITY: Keep motion continuous and visually clear across the entire 8s clip "
                 "so the automatic t=5.0s thumbnail frame is sharp and free of morphing.\n"
-                "4. ZERO TEXT / AUDIO / BUZZWORDS: Never include '8k', '4k', 'hd', 'photorealistic', 'unreal engine', "
-                "'octane render', 'masterpiece'. Always include 'no text, no logos, no watermarks'.\n"
+                "4. ZERO TEXT / NUMBERS / CHARTS / AUDIO / BUZZWORDS (CRITICAL — PROTECT FLOW CREDITS): "
+                "NEVER generate financial charts, graphs, dashboards, stock tickers, spreadsheets, device screens with UI, "
+                "calendars, clocks, signage, book pages, keyboards, or any object that renders numbers/letters (Veo creates "
+                "garbled digits that fail OCR & Adobe QC). Show finance/tech/healthcare via purely visual motion (flowing silk, "
+                "glass prisms, glowing particles on #000000, sunlit architectural shadows, clean server LEDs with zero text/numbers). "
+                "Never include '8k', '4k', 'hd', 'photorealistic', 'unreal engine', 'octane render', 'masterpiece'. "
+                "Always include 'no text, no numbers, no digits, no labels, no logos, no watermarks'.\n"
                 f"5. CATEGORIES ({cat_guide}):\n"
                 "   - vfx_overlay: MUST state 'isolated on a solid pure black background (#000000)' for Screen/Add blend.\n"
                 "   - podium_video: Empty marble/travertine/oak podium with moving sunlight/leaf shadows and empty center copy space.\n"
@@ -1216,6 +1248,7 @@ class HighDemandResearcher:
                 f"{niche_line}"
                 f"{niche_drill_line(niche_focus)}"
                 f"{NICHE_DRILL_PROMPT_LINE}\n"
+                f"{review_feedback_line}"
                 f"{cat_line}\n"
                 f"{avoid_line}"
                 f"Generate exactly {count} distinct, never-repeated Google Flow (Veo) commercial video prompts."
@@ -1242,6 +1275,13 @@ class HighDemandResearcher:
                     raw_prompt = str(item["prompt"]).strip()
                     subject = str(item.get("subject") or item.get("theme") or "commercial motion clip").strip()
                     theme = str(item.get("theme") or subject.title()).strip()
+
+                    vid_risks = assess_video_qa_risk(f"{subject} {raw_prompt}")
+                    if vid_risks:
+                        log_callback(
+                            f"   ⚠️ Skipped high-QA-risk LLM video '{subject}' ({'; '.join(vid_risks)}) — protecting Flow credits"
+                        )
+                        continue
 
                     if history.is_duplicate(subject, theme, raw_prompt, f"video:{vcat}", extra_pool=session_entries):
                         log_callback(f"   ⏭️  Skipped repeat video prompt '{subject}' (already in {history_retention_days}d history)")
@@ -1501,6 +1541,7 @@ class HighDemandResearcher:
             output_dir / "prompt_history.json",
             retention_days=history_retention_days,
         )
+        review_feedback_line = _load_review_feedback(output_dir)
         event_history = EventHistory(
             output_dir / "event_history.json",
             cooldown_days=event_cooldown_days,
@@ -1659,6 +1700,7 @@ class HighDemandResearcher:
                     f"Adobe Stock page-one demand (gen-AI): video = {'; '.join(PAGE_ONE_TRENDS_DEC2026['video'][:4])}; "
                     f"illustration = {'; '.join(PAGE_ONE_TRENDS_DEC2026['illustration'])}\n"
                     f"{NICHE_DRILL_PROMPT_LINE}\n"
+                    f"{review_feedback_line}"
                     f"{vid_rule}\n"
                     f"{avoid_line}"
                     f"Generate EXACTLY {per_type_count} 'scene' prompts, {per_type_count} 'isolated' prompts, "
@@ -1785,6 +1827,12 @@ class HighDemandResearcher:
 
                         else:
                             if len(ev_video) >= per_type_count:
+                                continue
+                            vid_risks = assess_video_qa_risk(f"{subject} {raw_prompt}")
+                            if vid_risks:
+                                log_callback(
+                                    f"   ⚠️ Skipped high-QA-risk LLM video '{subject}' ({'; '.join(vid_risks)}) — protecting Flow credits"
+                                )
                                 continue
                             vcat = str(item.get("video_category", "seasonal_video")).strip().lower()
                             if vcat not in VIDEO_CATEGORIES:

@@ -672,6 +672,76 @@ class VideoProcessor:
             "thumb_phash": thumb_phash,
         }
 
+    def motion_consistency(
+        self,
+        video_path: Path,
+        duration_sec: Optional[float] = None,
+        samples: int = 12,
+        max_spike_ratio: float = 4.0,
+        min_spike_level: float = 18.0,
+    ) -> Dict[str, Any]:
+        """
+        Cheap temporal QC (no model): sample `samples` frames evenly, measure mean absolute change
+        between consecutive 160 px grey frames. A single jump far above the clip's typical change
+        means a morph pop, flicker, jump cut or melting object mid-clip, which the 3-frame
+        filmstrip Vision QC cannot see. Returns {"checked", "suspicious", "spike_ratio", "spike_at_sec"}.
+        """
+        res: Dict[str, Any] = {"checked": False, "suspicious": False, "spike_ratio": 0.0, "spike_at_sec": None}
+        if not self.ffmpeg_bin or not duration_sec or duration_sec <= 0:
+            return res
+        w, h = 160, 90
+        fps = max(0.5, samples / float(duration_sec))
+        cmd = [
+            str(self.ffmpeg_bin), "-v", "error", "-i", str(video_path),
+            "-vf", f"fps={fps:.4f},scale={w}:{h},format=gray",
+            "-f", "rawvideo", "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=120)
+        except Exception:
+            return res
+        data = proc.stdout or b""
+        n = len(data) // (w * h)
+        if proc.returncode != 0 or n < 4:
+            return res
+
+        frames = np.frombuffer(data[: n * w * h], dtype=np.uint8).reshape(n, h, w).astype(np.float32)
+        diffs = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2))
+        typical = float(np.median(diffs))
+        peak_idx = int(np.argmax(diffs))
+        peak = float(diffs[peak_idx])
+        ratio = peak / max(typical, 1.0)
+        res.update({
+            "checked": True,
+            "spike_ratio": round(ratio, 2),
+            "spike_level": round(peak, 1),
+            "spike_at_sec": round((peak_idx + 1) / fps, 2),
+            "suspicious": bool(ratio >= max_spike_ratio and peak >= min_spike_level),
+        })
+        return res
+
+    def can_stream_copy(self, probe: Dict[str, Any], target_fps: Optional[int] = None) -> bool:
+        """True when the raw clip already meets Adobe specs as H.264 yuv420p (no re-encode needed)."""
+        if target_fps:
+            return False
+        codec = str(probe.get("video_codec") or "").lower()
+        pix = str(probe.get("pix_fmt") or "").lower()
+        if codec != "h264" or pix != "yuv420p":
+            return False
+        w, h = int(probe.get("width") or 0), int(probe.get("height") or 0)
+        allowed = {str(r).lower() for r in getattr(self.config, "video_allowed_resolutions", [])}
+        if allowed and f"{w}x{h}" not in allowed:
+            return False
+        if not is_standard_fps(float(probe.get("fps") or 0.0), getattr(self.config, "video_allowed_fps", None)):
+            return False
+        br = float(probe.get("bitrate_mbps") or 0.0)
+        min_br = (
+            float(getattr(self.config, "video_min_bitrate_4k_mbps", 30.0))
+            if max(w, h) >= 3840
+            else float(getattr(self.config, "video_min_bitrate_hd_mbps", 14.0))
+        )
+        return br >= min_br
+
     def build_clean_command(
         self,
         src_path: Path,
@@ -766,9 +836,23 @@ class VideoProcessor:
 
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = dst_path.with_name(f".{dst_path.stem}.tmp{dst_path.suffix}")
-        cmd = self.build_clean_command(src_path, tmp_path, target_fps=target_fps, probe=probe)
+        remux = bool(
+            getattr(self.config, "video_remux_if_compliant", False)
+            and probe
+            and self.can_stream_copy(probe, target_fps=target_fps)
+        )
+        if remux:
+            # Lossless: already-compliant H.264 is only stripped of audio/metadata (no generation loss)
+            cmd = [
+                str(self.ffmpeg_bin), "-y", "-i", str(src_path), "-map", "0:v:0", "-an",
+                "-c:v", "copy", "-map_metadata", "-1", "-movflags", "+faststart", str(tmp_path),
+            ]
+        else:
+            cmd = self.build_clean_command(src_path, tmp_path, target_fps=target_fps, probe=probe)
 
-        if log_callback:
+        if log_callback and remux:
+            log_callback("  🎬 FFmpeg lossless remux (-an, -c:v copy): source already Adobe-compliant H.264")
+        elif log_callback:
             fps_note = f" + conform {target_fps}fps" if target_fps else ""
             profile = str(getattr(self.config, "video_export_profile", "prores_hq")).lower()
             if profile == "prores_hq":

@@ -23,6 +23,9 @@ pyyaml>=6.0.0
 # SFTP Upload (Adobe Stock Contributor)
 paramiko>=3.4.0
 
+# Local OCR Text-in-Image Gate (macOS Apple Vision — free, local, zero Homebrew needed)
+pyobjc-framework-Vision; sys_platform == "darwin"
+
 # Testing & Utilities
 pytest>=8.0.0
 tqdm>=4.66.0

@@ -42,9 +42,11 @@ from .qa_preview import generate_qa_contact_sheet, generate_video_qa_contact_she
 from .quantitative_qc import compute_laplacian_sharpness, run_quantitative_qc
 from .semantic_audit import SemanticAuditor
 from .upscaler import UpscaylEngine
+from .text_detector import detect_text
 from .validator import TechnicalValidator
 from .video_processor import VideoProcessor
 from .visual_cluster import cluster_and_limit_variations
+from .watermark_detector import detect_corner_watermark, detect_watermark_any
 
 Image.MAX_IMAGE_PIXELS = 250_000_000
 IMAGE_INPUT_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
@@ -142,6 +144,17 @@ def classify_asset_type(image_path: Path) -> str:
             return "isolated" if white_ratio >= 0.75 else "scene"
     except Exception:
         return "isolated"
+
+
+def _prompt_text_of(entry: Any) -> str:
+    """Step-1 prompt text (+ style/design format) of a matched prompt entry, for content type & review stats."""
+    if not isinstance(entry, dict):
+        return ""
+    prompt = str(entry.get("prompt", "")).strip()
+    style = str(entry.get("style", "")).strip()
+    if style and style.lower() not in prompt.lower():
+        prompt = f"{prompt.rstrip(' .')}. Style: {style}"
+    return prompt
 
 
 def _load_stage_cache(cache_path: Path) -> Dict[str, Any]:
@@ -331,6 +344,20 @@ class PipelineCoordinator:
                         title = str(local_meta.get("title", "")).strip()
                         keywords = list(local_meta.get("keywords", []))
                         category_id = int(local_meta.get("category_id", 8))
+
+                # Same Adobe gen-AI metadata rulebook as fresh assets (IP terms, tool words, 49 cap)
+                if is_video:
+                    _ct_r = "video"
+                else:
+                    _ct_r_asset = "overlay" if is_fx_folder(folder.name) else img_type
+                    _ct_r = (
+                        "photo"
+                        if adobe_content_type(_ct_r_asset, f"{prompt_hint or ''} {title}") == "Photos"
+                        else "illustration"
+                    )
+                title, keywords, _ = audit_metadata(
+                    title, keywords, content_type=_ct_r, max_keywords=self.config.max_keywords
+                )
 
                 if not res_file.exists():
                     self.log(f"  ⏭️  Skipping missing result asset during recovery: {res_file.name}")
@@ -811,6 +838,43 @@ class PipelineCoordinator:
                     self.log(f"     ⚠️ {w}")
             kept_images = kept_after_quant
 
+        # 1b+. Content gate on RAW (before Vision API calls & Upscayl): OCR fake lettering + visible generator watermark
+        text_gate_done = False
+        if kept_images and (
+            getattr(self.config, "text_detection_enabled", True) or getattr(self.config, "watermark_check_enabled", True)
+        ):
+            kept_after_gate: List[Path] = []
+            ocr_backend = None
+            for img_path in kept_images:
+                if not img_path.exists():
+                    continue
+                problems: List[str] = []
+                hard = False
+                if getattr(self.config, "watermark_check_enabled", True):
+                    wm = detect_corner_watermark(img_path)
+                    if wm.get("found"):
+                        problems.append(f"visible generator watermark bottom-right (score={wm.get('score')})")
+                        hard = hard or bool(getattr(self.config, "watermark_reject", True))
+                if getattr(self.config, "text_detection_enabled", True) and not fx_folder:
+                    td = detect_text(img_path, min_confidence=float(getattr(self.config, "text_min_confidence", 0.5)))
+                    ocr_backend = td.get("backend")
+                    if td.get("checked"):
+                        text_gate_done = True
+                    if td.get("has_text"):
+                        problems.append(f"text detected: {', '.join(td['tokens'][:6])}")
+                        hard = hard or bool(getattr(self.config, "text_reject", True))
+                if problems and hard:
+                    ai_rejected_count += 1
+                    _safe_quarantine(img_path, rejected_ai_folder)
+                    self.log(f"  ❌ Content gate REJECTED: {img_path.name} -> {'; '.join(problems)}")
+                    continue
+                for pr in problems:
+                    self.log(f"  ⚠️ {img_path.name}: {pr}")
+                kept_after_gate.append(img_path)
+            if ocr_backend == "none":
+                self.log("  ℹ️  OCR text gate inactive: pip install pyobjc-framework-Vision (macOS) or brew install tesseract.")
+            kept_images = kept_after_gate
+
         if not kept_images:
             self.log("⚠️ No images passed Quantitative Quality Control. Skipping Vision QC, upscaling and export.")
             return {
@@ -875,6 +939,7 @@ class PipelineCoordinator:
         metadata_by_stem: Dict[str, Dict[str, Any]] = {}
         cached_meta = stage_cache.setdefault("meta_by_stem", {})
         qa_passed_images: List[Path] = []
+        deferred_count = 0
         pre_prompt_entries = self._load_prompt_entries_for_folder(folder)
 
         if self.config.enable_ai_qa or self.config.enable_vision_metadata:
@@ -949,6 +1014,14 @@ class PipelineCoordinator:
                         }
                         _save_stage_cache(cache_path, stage_cache)
 
+                if meta_res.get("deferred"):
+                    deferred_count += 1
+                    self.log(
+                        f"  ⏸️  Vision QC unavailable (rate limit/outage) [{idx}/{len(kept_images)}]: {img_path.name} "
+                        "kept in raw/ for the next run (no unchecked image is exported)."
+                    )
+                    continue
+
                 if self.config.enable_ai_qa and not meta_res.get("passed", True):
                     ai_rejected_count += 1
                     _safe_quarantine(img_path, rejected_ai_folder)
@@ -1008,6 +1081,7 @@ class PipelineCoordinator:
         can_upscale = self.upscaler.verify_binary() and not self.config.skip_upscale
         skip_above_mp = float(getattr(self.config, "skip_upscale_if_above_mp", 12.0))
         imgs_needing_upscale: List[Path] = []
+        upscale_scale_by_stem: Dict[str, int] = {}
 
         for img in qa_passed_images:
             if not img.exists():
@@ -1037,6 +1111,14 @@ class PipelineCoordinator:
             else:
                 if raw_mp > 0:
                     _sc = int(getattr(self.config, "upscale_scale", 4) or 4)
+                    # 2-4 MP sources only need 2x to clear 4 MP: a 4x GAN pass invents texture reviewers refuse
+                    if (
+                        getattr(self.config, "adaptive_upscale_scale", True)
+                        and _sc > 2
+                        and raw_mp >= 2.0
+                    ):
+                        _sc = 2
+                    upscale_scale_by_stem[img.stem] = _sc
                     for _uw in upscale_risk(rw, rh, rw * _sc, rh * _sc):
                         self.log(f"  ⚠️ {img.name}: {_uw} (main cause of Adobe 'Quality Issues' rejects)")
                 imgs_needing_upscale.append(img)
@@ -1052,15 +1134,20 @@ class PipelineCoordinator:
                 if img.exists():
                     shutil.copy2(img, upscaled_folder / img.name)
         else:
+            default_scale = int(self.config.upscale_scale or 4)
+            groups = []
             for group_type in ("isolated", "scene"):
-                group_imgs = [p for p in imgs_needing_upscale if image_types.get(p.stem) == group_type and p.exists()]
+                g_imgs = [p for p in imgs_needing_upscale if image_types.get(p.stem) == group_type and p.exists()]
+                for sc in sorted({upscale_scale_by_stem.get(p.stem, default_scale) for p in g_imgs}):
+                    groups.append((group_type, sc, [p for p in g_imgs if upscale_scale_by_stem.get(p.stem, default_scale) == sc]))
+            for group_type, group_scale, group_imgs in groups:
                 if not group_imgs:
                     continue
 
                 model_name = self.upscaler.get_model_for_type(group_type)
-                self.log(f"\n[3/5] AI Super-Resolution 4x [{group_type.upper()}] ({len(group_imgs)} images via {model_name})...")
+                self.log(f"\n[3/5] AI Super-Resolution {group_scale}x [{group_type.upper()}] ({len(group_imgs)} images via {model_name})...")
 
-                temp_upscale_in = folder / f"_temp_{group_type}"
+                temp_upscale_in = folder / f"_temp_{group_type}_{group_scale}x"
                 upscale_ok = False
                 try:
                     temp_upscale_in.mkdir(parents=True, exist_ok=True)
@@ -1097,7 +1184,7 @@ class PipelineCoordinator:
                         temp_upscale_in,
                         upscaled_folder,
                         model_name=model_name,
-                        scale=self.config.upscale_scale,
+                        scale=group_scale,
                         log_callback=self.log
                     )
                 finally:
@@ -1139,6 +1226,8 @@ class PipelineCoordinator:
         prompt_entries = self._load_prompt_entries_for_folder(folder)
         processed_items: List[tuple] = []
         claimed_filenames: Set[str] = set()
+        prompt_text_by_stem: Dict[str, str] = {}
+        design_fmt_by_stem: Dict[str, str] = {}
 
         for idx, up_file in enumerate(upscaled_files, start=1):
             if not up_file.exists():
@@ -1169,7 +1258,10 @@ class PipelineCoordinator:
                 vision_slug=preferred_stem,
             )
             if matched_prompt is not None:
-                matched_stem, _, match_score = matched_prompt
+                matched_stem, matched_entry, match_score = matched_prompt
+                prompt_text_by_stem[orig_stem] = _prompt_text_of(matched_entry)
+                if isinstance(matched_entry, dict) and matched_entry.get("design_format"):
+                    design_fmt_by_stem[orig_stem] = str(matched_entry["design_format"]).lower()
                 preferred_stem = matched_stem
                 matched_filename = sanitize_filename(
                     preferred_stem, ext=out_ext, max_len=self.config.max_filename_chars
@@ -1238,7 +1330,8 @@ class PipelineCoordinator:
 
             try:
                 val_res = self.validator.validate_asset(
-                    final_path, asset_type=img_type, intentional_texture=fx_folder
+                    final_path, asset_type=img_type, intentional_texture=fx_folder,
+                    text_checked=text_gate_done or fx_folder,
                 )
                 if val_res.get("missing"):
                     self.log(f"  ⏭️  Skipping missing result asset (removed during run): {final_path.name}")
@@ -1255,7 +1348,12 @@ class PipelineCoordinator:
                 category_id = meta.get("category_id", 8)
 
                 # Adobe Stock gen-AI rulebook: drop IP / gen-AI label terms, cap keywords, short title
-                _ct = "photo" if adobe_content_type(img_type, prompt_hint or "") == "Photos" else "illustration"
+                # Content type from the real Step-1 prompt (+ Vision title); FX overlays/textures are graphics
+                _ct_text = " ".join(
+                    x for x in (prompt_text_by_stem.get(orig_stem, ""), prompt_hint or "", str(meta.get("title", ""))) if x
+                )
+                _ct_asset = "overlay" if fx_folder else (design_fmt_by_stem.get(orig_stem) or img_type)
+                _ct = "photo" if adobe_content_type(_ct_asset, _ct_text) == "Photos" else "illustration"
                 title, keywords, md_warn = audit_metadata(
                     title, keywords, content_type=_ct, max_keywords=self.config.max_keywords
                 )
@@ -1273,9 +1371,13 @@ class PipelineCoordinator:
                     unique_first = [k for k in keywords if k.strip().lower() not in prev_kws]
                     shared_tail = [k for k in keywords if k.strip().lower() in prev_kws]
                     if len(unique_first) >= 8:
-                        # Prioritize unique keywords in top-10 slots and trim excessive shared tail
-                        keep_shared_cap = max(8, self.config.min_keywords - len(unique_first))
-                        keywords = (unique_first + shared_tail[:keep_shared_cap])[: self.config.max_keywords]
+                        # The 5 most relevant keywords (Vision order) keep the top slots (Adobe weighs the
+                        # first 10 most); unique tags fill the rest of the top 10, excess shared tail is trimmed.
+                        head = keywords[:5]
+                        rest_unique = [k for k in unique_first if k not in head]
+                        rest_shared = [k for k in shared_tail if k not in head]
+                        keep_shared_cap = max(8, self.config.min_keywords - len(head) - len(rest_unique))
+                        keywords = (head + rest_unique + rest_shared[:keep_shared_cap])[: self.config.max_keywords]
                         self.log(
                             f"     🔀 Auto-diversified keywords ({int(ratio * 100)}% overlap with '{prev_entry.get('filename')}') -> {len(unique_first)} unique tags promoted to top slots."
                         )
@@ -1337,7 +1439,7 @@ class PipelineCoordinator:
                     dimensions=(val_res["stats"].get("width", 0), val_res["stats"].get("height", 0)),
                     megapixels=val_res["stats"].get("megapixels", 0.0),
                     file_size_mb=val_res["stats"].get("file_size_mb", 0.0),
-                    prompt=prompt_hint or folder.name,
+                    prompt=prompt_text_by_stem.get(orig_stem) or prompt_hint or folder.name,
                     title=title,
                     keywords=keywords,
                     category_id=category_id,
@@ -1470,6 +1572,7 @@ class PipelineCoordinator:
 
         batch_phashes: List[tuple] = []
         dedup_passed: List[tuple] = []
+        gate_rejected = 0
 
         try:
             for vid, probe, vcheck in preflight_passed:
@@ -1522,17 +1625,92 @@ class PipelineCoordinator:
                         )
                         continue
 
+                # Content gate on keyframes: visible generator watermark + fake lettering (Veo text)
+                frame_paths = [kf.get("start_path"), kf.get("thumb_5s_path"), kf.get("end_path")]
+                gate_problems: List[str] = []
+                gate_hard = False
+                if getattr(self.config, "watermark_check_enabled", True):
+                    wm = detect_watermark_any(frame_paths)
+                    if wm:
+                        gate_problems.append(f"visible generator watermark bottom-right (score={wm.get('score')})")
+                        gate_hard = gate_hard or bool(getattr(self.config, "watermark_reject", True))
+                if getattr(self.config, "text_detection_enabled", True) and kf.get("thumb_5s_path"):
+                    td = detect_text(
+                        Path(kf["thumb_5s_path"]),
+                        min_confidence=float(getattr(self.config, "text_min_confidence", 0.5)),
+                    )
+                    if td.get("has_text"):
+                        gate_problems.append(f"text in 5s thumbnail: {', '.join(td['tokens'][:6])}")
+                        gate_hard = gate_hard or bool(getattr(self.config, "text_reject", True))
+                # Temporal QC: morph pop / flicker / jump mid-clip (the 3-frame filmstrip cannot see it)
+                if getattr(self.config, "video_motion_qc_enabled", True):
+                    mq = self.video_processor.motion_consistency(
+                        vid,
+                        duration_sec=probe.get("duration_sec"),
+                        samples=int(getattr(self.config, "video_motion_qc_samples", 12)),
+                        max_spike_ratio=float(getattr(self.config, "video_motion_qc_max_spike_ratio", 4.0)),
+                    )
+                    kf["motion_qc"] = mq
+                    if mq.get("suspicious"):
+                        self.log(
+                            f"  ⚠️ {vid.name}: sudden frame jump at ~{mq.get('spike_at_sec')}s "
+                            f"({mq.get('spike_ratio')}x the clip's normal motion) -> check for morphing/flicker at 100%."
+                        )
+                if gate_problems and gate_hard:
+                    failed_count += 1
+                    gate_rejected += 1
+                    rejected_ai_dir = folder / "rejected_ai_qa"
+                    rejected_ai_dir.mkdir(parents=True, exist_ok=True)
+                    if vid.exists():
+                        shutil.move(vid, rejected_ai_dir / vid.name)
+                    self.log(f"  ❌ Video content gate REJECTED: {vid.name} -> {'; '.join(gate_problems)}")
+                    continue
+                for pr in gate_problems:
+                    self.log(f"  ⚠️ {vid.name}: {pr}")
+
                 batch_phashes.append((vid, ph))
                 dedup_passed.append((vid, probe, vcheck, kf))
 
+            # Max N variations per concept for video too (Adobe: > 3 similar = spam)
+            max_vid_var = int(getattr(self.config, "video_max_variations_per_concept", 3) or 0)
+            if (
+                max_vid_var > 0
+                and getattr(self.config, "enable_visual_clustering", True)
+                and len(dedup_passed) > max_vid_var
+            ):
+                thumbs = {Path(item[3]["thumb_5s_path"]): item for item in dedup_passed if item[3].get("thumb_5s_path")}
+                if len(thumbs) == len(dedup_passed):
+                    cl = cluster_and_limit_variations(
+                        list(thumbs.keys()),
+                        max_per_cluster=max_vid_var,
+                        min_good_matches=int(getattr(self.config, "orb_min_good_matches", 25)),
+                        ratio_test=float(getattr(self.config, "orb_ratio_test", 0.75)),
+                        min_match_ratio=float(getattr(self.config, "orb_min_match_ratio", 0.18)),
+                    )
+                    excess = {Path(x["path"]) for x in cl.get("excess_rejected", [])}
+                    if excess:
+                        kept_items = []
+                        for tp, item in thumbs.items():
+                            if tp in excess:
+                                vid_x = item[0]
+                                failed_count += 1
+                                dup_folder.mkdir(parents=True, exist_ok=True)
+                                if vid_x.exists():
+                                    shutil.move(vid_x, dup_folder / vid_x.name)
+                                self.log(f"  ⚠️ Max {max_vid_var} variations/concept exceeded: held back {vid_x.name}")
+                            else:
+                                kept_items.append(item)
+                        dedup_passed = kept_items
+
             if not dedup_passed:
-                return {"passed": 0, "skipped": skipped_count, "failed": failed_count, "ai_rejected": 0, "sheet_items": []}
+                return {"passed": 0, "skipped": skipped_count, "failed": failed_count, "ai_rejected": gate_rejected, "sheet_items": []}
 
             # [3/5] Vision QC + 3-Tier Video SEO Metadata
             self.log(f"\n[3/5] Video Filmstrip Vision QC & Adobe Stock SEO ({len(dedup_passed)} clip(s))...")
             cached_meta = stage_cache.setdefault("meta_by_stem", {})
             rejected_ai_folder = folder / "rejected_ai_qa"
-            ai_rejected_count = 0
+            ai_rejected_count = gate_rejected
+            deferred_count = 0
             qa_passed: List[tuple] = []
 
             for idx, (vid, probe, vcheck, kf) in enumerate(dedup_passed, start=1):
@@ -1577,6 +1755,14 @@ class PipelineCoordinator:
                         ),
                         "provider": "offline_local_metadata",
                     }
+
+                if meta_res.get("deferred"):
+                    deferred_count += 1
+                    self.log(
+                        f"  ⏸️  Vision QC unavailable (rate limit/outage): '{vid.name}' kept in raw/ for the next run "
+                        "(no unchecked clip is exported)."
+                    )
+                    continue
 
                 if self.config.enable_ai_qa and not meta_res.get("passed", True):
                     ai_rejected_count += 1
@@ -1639,8 +1825,10 @@ class PipelineCoordinator:
                     prompt_entries=prompt_entries,
                     vision_slug=preferred_stem,
                 )
+                vid_prompt_text = ""
                 if matched_prompt is not None:
-                    matched_stem, _, match_score = matched_prompt
+                    matched_stem, vid_entry, match_score = matched_prompt
+                    vid_prompt_text = _prompt_text_of(vid_entry)
                     preferred_stem = matched_stem
                     matched_filename = sanitize_filename(
                         preferred_stem, ext=vid_ext, max_len=self.config.max_filename_chars
@@ -1717,7 +1905,7 @@ class PipelineCoordinator:
                     dimensions=(out_probe.get("width", 0), out_probe.get("height", 0)),
                     megapixels=round((out_probe.get("width", 0) * out_probe.get("height", 0)) / 1_000_000, 2),
                     file_size_mb=out_probe.get("file_size_mb", 0.0),
-                    prompt=prompt_hint or folder.name,
+                    prompt=vid_prompt_text or prompt_hint or folder.name,
                     title=title,
                     keywords=keywords,
                     category_id=category_id,

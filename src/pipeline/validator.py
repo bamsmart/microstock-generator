@@ -112,7 +112,8 @@ class TechnicalValidator:
         self.config = config
 
     def validate_asset(
-        self, file_path: Path, asset_type: str = "isolated", intentional_texture: bool = False
+        self, file_path: Path, asset_type: str = "isolated", intentional_texture: bool = False,
+        text_checked: bool = False,
     ) -> Dict[str, Any]:
         """
         Validate single output file against Adobe Stock guidelines.
@@ -295,7 +296,8 @@ class TechnicalValidator:
             results["errors"].append(f"Failed to read image file: {e}")
 
         # Text-in-image gate: AI fake lettering on labels/books/screens is a common Adobe refusal
-        if getattr(self.config, "text_detection_enabled", True) and not results["errors"]:
+        # (skipped when the coordinator already ran it on the raw file before upscaling)
+        if getattr(self.config, "text_detection_enabled", True) and not text_checked and not results["errors"]:
             td = detect_text(file_path, min_confidence=float(getattr(self.config, "text_min_confidence", 0.5)))
             results["stats"]["text_backend"] = td["backend"]
             if td["has_text"]:

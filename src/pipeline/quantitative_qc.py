@@ -25,8 +25,11 @@ Image.MAX_IMAGE_PIXELS = 250_000_000
 def compute_laplacian_sharpness(rgb_arr: np.ndarray, asset_type: str = "scene") -> float:
     """
     Compute Laplacian variance sharpness score on grayscale image at <= 4 MP reference scale.
-    For isolated assets on pure white backgrounds, also measures the non-white
-    subject ROI so clean #FFFFFF margins do not dilute subject edge sharpness.
+    - For isolated assets on white/light backgrounds, crops to the border-adaptive foreground ROI
+      so clean #FFFFFF/#F4F4F4 margins do not dilute subject sharpness.
+    - For dark-canvas overlays/scenes (>= 55% near-black pixels, e.g. glowing particles on #000000),
+      measures Laplacian variance over the dilated non-black active pixels so pure black zeros do not
+      falsely flag sharp overlays as blurry.
     """
     if rgb_arr.size == 0:
         return 0.0
@@ -41,10 +44,18 @@ def compute_laplacian_sharpness(rgb_arr: np.ndarray, asset_type: str = "scene") 
         rgb_work = rgb_arr
 
     gray = cv2.cvtColor(rgb_work, cv2.COLOR_RGB2GRAY)
-    full_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    lap = cv2.Laplacian(gray, cv2.CV_64F)
+    full_var = float(lap.var())
 
     if (asset_type or "").lower() == "isolated":
-        fg_mask = np.min(rgb_work, axis=2) < 245
+        # Border-adaptive foreground mask so slightly off-white (#F2F2F2) backdrops are excluded
+        border = np.concatenate(
+            [rgb_work[0, :], rgb_work[-1, :], rgb_work[:, 0], rgb_work[:, -1]],
+            axis=0,
+        ).astype(np.float32)
+        bg_med = np.median(border, axis=0)
+        diff = np.max(np.abs(rgb_work.astype(np.float32) - bg_med), axis=2)
+        fg_mask = diff > 22.0
         ys, xs = np.where(fg_mask)
         if ys.size >= 64 and xs.size >= 64:
             gh, gw = gray.shape
@@ -57,6 +68,17 @@ def compute_laplacian_sharpness(rgb_arr: np.ndarray, asset_type: str = "scene") 
             if roi.size >= 64:
                 roi_var = float(cv2.Laplacian(roi, cv2.CV_64F).var())
                 return round(max(full_var, roi_var), 2)
+    else:
+        # Dark-canvas / VFX overlay (e.g. glowing particles, light leaks on #000000)
+        max_c = np.max(rgb_work, axis=2)
+        dark_ratio = float(np.mean(max_c < 25))
+        if dark_ratio >= 0.55:
+            active = (max_c >= 25).astype(np.uint8)
+            ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            active_band = cv2.dilate(active, ker) > 0
+            if int(np.count_nonzero(active_band)) >= 64:
+                act_var = float(lap[active_band].var())
+                return round(max(full_var, act_var), 2)
 
     return round(full_var, 2)
 
@@ -269,25 +291,35 @@ def run_quantitative_qc(
             rgb_arr = np.array(img.convert("RGB"))
             alpha_arr = None
 
-    # 1. Sharpness (Laplacian variance)
+    # 1. Sharpness (Laplacian variance + scale-invariant perceptual blur_effect)
     lap_var = compute_laplacian_sharpness(rgb_arr, asset_type=asset_type)
     metrics["laplacian_variance"] = lap_var
     min_lap = float(getattr(cfg, "quant_min_laplacian_var", 100.0))
-    if lap_var < min_lap:
-        critical_failures.append("blurry")
-        failure_reasons.append(f"blurry: Laplacian variance {lap_var:.1f} < {min_lap:.1f}")
 
-    # Scale-invariant scientific IQA (warning-level context)
     gray_arr = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
     sci = compute_scientific_iqa(rgb_arr, gray_arr)
-    if sci.get("blur_effect") is not None:
-        metrics["blur_effect"] = sci["blur_effect"]
-        if sci["blur_effect"] > float(getattr(cfg, "max_blur_effect", 0.45)):
-            warnings.append(f"blur_effect={sci['blur_effect']:.2f} > {cfg.max_blur_effect:.2f}")
+    blur_eff = sci.get("blur_effect")
+    if blur_eff is not None:
+        metrics["blur_effect"] = blur_eff
+        if blur_eff > float(getattr(cfg, "max_blur_effect", 0.45)):
+            warnings.append(f"blur_effect={blur_eff:.2f} > {cfg.max_blur_effect:.2f}")
     if sci.get("noise_sigma") is not None:
         metrics["noise_sigma"] = sci["noise_sigma"]
         if sci["noise_sigma"] > float(getattr(cfg, "max_noise_sigma", 12.0)):
             warnings.append(f"noise_sigma={sci['noise_sigma']:.1f} > {cfg.max_noise_sigma:.1f}")
+
+    if lap_var < min_lap:
+        # Smooth minimalist subjects (e.g. matte 3D clay, polished wood) naturally have modest
+        # interior Laplacian variance (40..99) despite crisp edges (low blur_effect <= 0.38).
+        # Let 100%-zoom Vision QC decide those borderline cases instead of false-rejecting.
+        perceptually_sharp_smooth = (lap_var >= 40.0) and (blur_eff is not None) and (blur_eff <= 0.38)
+        if perceptually_sharp_smooth:
+            warnings.append(
+                f"smooth_surface: Laplacian {lap_var:.1f} < {min_lap:.1f} but blur_effect={blur_eff:.2f} (sharp edges)"
+            )
+        else:
+            critical_failures.append("blurry")
+            failure_reasons.append(f"blurry: Laplacian variance {lap_var:.1f} < {min_lap:.1f}")
 
     # 2. Isolated-specific quantitative checks
     if (asset_type or "").lower() == "isolated":

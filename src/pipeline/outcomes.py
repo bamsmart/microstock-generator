@@ -253,3 +253,81 @@ def format_report(rep: Dict[str, Any]) -> List[str]:
         for reason, n in rep["refusal_reasons"][:6]:
             lines.append(f"     • {reason}: {n}")
     return lines
+
+
+# ---------------------------------------------------------------------------- learning loop
+REASON_ADVICE = {
+    "quality issues": "native 2K/4K only, natural light wording, no fine repeated detail, inspect at 100%",
+    "similar content": "fewer variations per concept (max 3), new angles/subjects, spread over days",
+    "intellectual property": "no products, logos, landmarks, artworks or branded designs",
+    "low commercial appeal": "concrete buyer use case, copy space, atom niche instead of generic subject",
+    "metadata": "precise literal title, most relevant 10 keywords first, no AI/tool words",
+    "release required": "no recognisable people or private property",
+    "generative ai": "tick gen-AI + fictional people/property, never Illustrative Editorial",
+}
+
+
+def learning_summary(
+    outcomes: "ReviewOutcomes",
+    days: Optional[int] = 90,
+    min_reviewed: int = 4,
+    weak_below: float = 0.4,
+    strong_above: float = 0.75,
+) -> Dict[str, Any]:
+    """Turn review results into research guidance: weak/strong styles & batches and top refusal reasons."""
+    rep = outcomes.report(days=days)
+
+    def split(rows):
+        weak, strong = [], []
+        for name, g in rows:
+            reviewed = g["accepted"] + g["refused"]
+            if name == "(unknown)" or reviewed < min_reviewed or g["acceptance"] is None:
+                continue
+            if g["acceptance"] < weak_below:
+                weak.append(name)
+            elif g["acceptance"] >= strong_above:
+                strong.append(name)
+        return weak, strong
+
+    weak_styles, strong_styles = split(rep["by_style"])
+    weak_batches, strong_batches = split(rep["by_batch"])
+    return {
+        "acceptance": rep["acceptance"],
+        "reviewed": rep["accepted"] + rep["refused"],
+        "weak_styles": weak_styles,
+        "strong_styles": strong_styles,
+        "weak_batches": weak_batches,
+        "strong_batches": strong_batches,
+        "top_reasons": [r for r, _ in rep["refusal_reasons"][:3]],
+    }
+
+
+def load_feedback_for_dirs(dirs: Iterable[Path], days: Optional[int] = 90) -> Optional[Dict[str, Any]]:
+    """Find .review_outcomes.json in any of `dirs` (base dir, prompts dir or its parent) and summarise it."""
+    for d in dirs:
+        if not d:
+            continue
+        p = Path(d) / OUTCOMES_FILENAME
+        if p.is_file():
+            try:
+                fb = learning_summary(ReviewOutcomes(p), days=days)
+            except Exception:
+                return None
+            return fb if fb.get("reviewed") else None
+    return None
+
+
+def feedback_prompt_line(fb: Optional[Dict[str, Any]]) -> str:
+    """One prompt line for the research LLM built from your own Adobe review results ('' when no data)."""
+    if not fb or not fb.get("reviewed"):
+        return ""
+    parts = [f"YOUR ADOBE REVIEW RESULTS (last 90 days, acceptance {int(round((fb.get('acceptance') or 0) * 100))}%):"]
+    for r in fb.get("top_reasons", []):
+        parts.append(f"most refused for '{r}' -> {REASON_ADVICE.get(r, 'avoid what caused it')}.")
+    if fb.get("weak_styles"):
+        parts.append("Do NOT use these styles (low acceptance): " + "; ".join(fb["weak_styles"][:5]) + ".")
+    if fb.get("strong_styles"):
+        parts.append("Styles that pass review well: " + "; ".join(fb["strong_styles"][:5]) + ".")
+    if fb.get("weak_batches"):
+        parts.append("Themes with low acceptance (change angle or skip): " + "; ".join(fb["weak_batches"][:5]) + ".")
+    return " ".join(parts) + "\n"

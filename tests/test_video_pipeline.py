@@ -255,6 +255,8 @@ def test_real_ffmpeg_clean_and_probe_roundtrip(tmp_path):
     import subprocess
 
     cfg = load_config(PROJECT_ROOT / "config.yaml")
+    cfg.video_export_profile = "prores_hq"  # this test covers the ProRes re-encode path
+    cfg.video_remux_if_compliant = False
     vp = VideoProcessor(cfg)
     if not vp.verify_ffmpeg():
         pytest.skip("FFmpeg binary not installed on host")
@@ -402,6 +404,8 @@ def test_coordinator_video_end_to_end_and_mixed_batch_csv(tmp_path):
     Image.new("RGB", (2400, 1800), (35, 65, 95)).save(scene_img, format="JPEG", quality=95)
 
     cfg = load_config(PROJECT_ROOT / "config.yaml")
+    cfg.video_export_profile = "prores_hq"  # this test covers the ProRes re-encode path
+    cfg.video_remux_if_compliant = False
     cfg.base_dir = base_dir
     cfg.prompts_dir = prompts_dir
     cfg.skip_upscale = True
@@ -486,11 +490,14 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
     with patch("main.FreeTierLLMRouter.available_text_providers", return_value=[]):
         res = run_research_all_step(cfg)
 
-    assert res["events_count"] == 5
-    assert res["count"] == 45 + 25  # + 5 design resources per event
-    assert sum(len(ev["scene"]) for ev in res["events"]) == 15
-    assert sum(len(ev["isolated"]) for ev in res["events"]) == 15
-    assert sum(len(ev["video"]) for ev in res["events"]) == 15
+    expected_events = cfg.research_events_per_day
+    expected_per_type = cfg.research_prompts_per_type
+    expected_design = cfg.research_design_per_event
+    assert res["events_count"] == expected_events
+    assert res["count"] == expected_events * (expected_per_type * 3 + expected_design)
+    assert sum(len(ev["scene"]) for ev in res["events"]) == expected_events * expected_per_type
+    assert sum(len(ev["isolated"]) for ev in res["events"]) == expected_events * expected_per_type
+    assert sum(len(ev["video"]) for ev in res["events"]) == expected_events * expected_per_type
     assert res["scene_txt_path"].exists()
     assert res["isolated_txt_path"].exists()
     assert res["video_txt_path"].exists()
@@ -499,9 +506,9 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
     assert len(list(cfg.prompts_dir.glob("prompts_*.txt"))) == 4  # scene + isolated + video + design
     assert len(list(cfg.prompts_dir.glob("prompts_*.json"))) == 1
     for ev in res["events"]:
-        assert len(ev["scene"]) == 3
-        assert len(ev["isolated"]) == 3
-        assert len(ev["video"]) == 3
+        assert len(ev["scene"]) == expected_per_type
+        assert len(ev["isolated"]) == expected_per_type
+        assert len(ev["video"]) == expected_per_type
         assert all(p["suggested_filename"].endswith(".jpg") for p in ev["scene"])
         assert all(p["suggested_filename"].endswith(".png") for p in ev["isolated"])
         assert all(p["suggested_filename"].endswith(".mov") for p in ev["video"])
@@ -664,3 +671,24 @@ def test_scene_recipe_outdoor_has_no_window_light():
     assert scene_recipe_for("crimson background with golden bokeh") == "abstract"
     outdoor = build_offline_scene_prompt("aerial view of green rice terraces", "wide view")
     assert "window" not in outdoor and "50mm" not in outdoor
+
+
+def test_video_qa_risk_blocks_charts_ui_and_all_catalog_seeds_are_clean():
+    from src.pipeline.compliance import lint_video_prompt
+    from src.pipeline.global_events import GLOBAL_EVENTS_CATALOG
+    from src.pipeline.video_prompt_library import assess_video_qa_risk
+
+    assert assess_video_qa_risk("Dolly shot over glowing financial charts on glass table")
+    assert assess_video_qa_risk("Close-up of hands typing on a laptop screen with analytics dashboard")
+    assert assess_video_qa_risk("Fast cuts and whip pan across neon signs")
+    # Clean prompt with explicit negations must NOT self-trigger
+    cleaned, _ = lint_video_prompt("Slow dolly over matte navy silk waves with soft rim light", "motion_bg")
+    assert "no numbers, no digits, no labels" in cleaned
+    assert assess_video_qa_risk(cleaned) == []
+
+    # Every catalog video seed must be 100% free of QA-killer triggers
+    for ev in GLOBAL_EVENTS_CATALOG:
+        for v in ev.get("video", []):
+            risks = assess_video_qa_risk(f"{v.get('subject', '')} {v.get('prompt', '')}")
+            assert risks == [], f"Risky catalog video seed in {ev['event_id']}: {risks}"
+

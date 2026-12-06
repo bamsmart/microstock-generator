@@ -10,6 +10,7 @@ Covers the 6 highest-demand, lowest-rejection Generative AI video categories:
 6. vertical_broll - 9:16 Reels/TikTok/Shorts aesthetic backgrounds (cozy desk, rain window, steaming coffee)
 """
 
+import re
 from datetime import date
 from typing import Dict, List, Optional
 
@@ -54,30 +55,58 @@ VIDEO_CATEGORIES: Dict[str, Dict[str, str]] = {
 
 VIDEO_NEGATIVE_HINTS: Dict[str, str] = {
     "motion_bg": (
-        "text, letters, logos, watermark, abrupt cuts, shaky camera, whip pan, "
+        "text, letters, numbers, digits, charts, UI labels, logos, watermark, abrupt cuts, shaky camera, whip pan, "
         "flickering artifacts, people faces, cluttered elements"
     ),
     "vfx_overlay": (
-        "gray background, floor, horizon, wall, room, text, logos, watermark, "
+        "gray background, floor, horizon, wall, room, text, numbers, digits, logos, watermark, "
         "abrupt cuts, muddy edges, shaky camera, color banding"
     ),
     "seasonal_video": (
-        "text, garbled letters, brand logos, watermark, distorted faces, extra fingers, "
+        "text, garbled letters, numbers, digits, labels, brand logos, watermark, distorted faces, extra fingers, "
         "abrupt cuts, shaky camera, melting objects"
     ),
     "podium_video": (
-        "products, bottles, boxes, props on podium, text, logos, watermark, hands, "
+        "products, bottles, boxes, props on podium, text, numbers, digits, labels, logos, watermark, hands, "
         "abrupt cuts, shaky camera, cluttered composition"
     ),
     "macro_aerial": (
-        "text, logos, watermark, shaky handheld camera, fast cuts, lens dirt, "
+        "text, numbers, digits, labels, logos, watermark, shaky handheld camera, fast cuts, lens dirt, "
         "distorted geometry, flickering, people"
     ),
     "vertical_broll": (
-        "text, logos, watermark, recognizable faces, deformed hands, shaky camera, "
-        "abrupt cuts, horizontal orientation"
+        "text, numbers, digits, labels, charts, screens with UI, logos, watermark, recognizable faces, deformed hands, "
+        "shaky camera, abrupt cuts, horizontal orientation"
     ),
 }
+
+# Video subjects that reliably cause Veo/Flow to render garbled numbers/text,
+# erratic motion jumps, or deformed anatomy -> wasted 24-credit generations.
+VIDEO_QA_RISK_PATTERNS: Dict[str, str] = {
+    r"\b(?:financial\s+)?charts?\b|\bgraphs?\b|\bdashboards?\b|\btickers?\b|\bspreadsheets?\b|\binfographics?\b":
+        "charts/graphs/dashboards (Veo renders garbled numbers that fail OCR & Adobe QC)",
+    r"\b(?:computer|laptop|phone|tablet|monitor|analytics|trading|stock)\s+(?:screens?|displays?)\b|\bui\s+(?:overlay|interface|elements?)\b":
+        "UI/device screens (Veo renders garbled interface text & digits)",
+    r"\bcalendars?\b|\bclock\s+faces?\b|\bwatch\s+dials?\b|\bscoreboards?\b|\bcalculators?\b|\bkeyboards?\b":
+        "clocks/calendars/keyboards (broken digits & misaligned grids)",
+    r"\bsignage\b|\bstreet\s+signs?\b|\bneon\s+signs?\b|\bmenu\s+boards?\b|\bnewspapers?\b|\bbook\s+pages?\b|\binvoices?\b|\breceipts?\b|\bprice\s+tags?\b|\blabels?\b":
+        "readable signs/documents/labels (garbled AI lettering)",
+    r"\bwhip\s+pan\b|\bfast\s+cuts?\b|\bquick\s+cuts?\b|\bmontage\b|\bhandheld\s+shake\b|\bshaky\s+camera\b|\brapid\s+zoom\b|\bcrash\s+zoom\b":
+        "erratic camera motion/cuts (triggers motion-jump & Adobe quality rejection)",
+    r"\b(?:close[- ]?up\s+)?hands?\b|\bfingers?\b|\btyping\b|\bhandshake\b|\bcrowds?\b|\bhuman\s+faces?\b":
+        "hands/faces/crowds (high risk of AI morphing & extra limbs in video)",
+}
+
+
+def assess_video_qa_risk(text: str) -> List[str]:
+    """
+    Detect high-QA-rejection triggers in a Google Flow (Veo) video prompt before
+    spending 24 credits. Ignores explicit negations (e.g. 'no charts', 'no numbers').
+    """
+    low = re.sub(r"\s+", " ", (text or "").strip().lower())
+    # Strip negated clauses so 'no text, no numbers, no charts' does not self-trigger
+    low = re.sub(r"\b(?:no|without|zero|free\s+of)\s+[a-z0-9/\- ]{1,28}?(?=,|\.|;|$)", " ", low)
+    return [reason for pat, reason in VIDEO_QA_RISK_PATTERNS.items() if re.search(pat, low)]
 
 VIDEO_EVERGREEN_NICHES: List[str] = [
     "corporate silk and frosted glass motion backgrounds",

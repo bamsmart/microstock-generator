@@ -22,7 +22,7 @@ Generates Adobe-compliant metadata:
 import io
 import re
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageOps
 
 from .categories import ADOBE_STOCK_CATEGORIES, normalize_category_id
@@ -58,6 +58,58 @@ class VisionQAAuditor:
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=85)
             return buf.getvalue()
+
+    @staticmethod
+    def _pick_detail_tiles(rgb: "Image.Image", n: int, tile: int = 512) -> List[tuple]:
+        """Top-n non-overlapping native-resolution tiles by Laplacian variance (where AI defects show at 100%)."""
+        import numpy as np
+
+        w, h = rgb.size
+        if n <= 0 or w < tile * 2 or h < tile * 2:
+            return []
+        gray = np.asarray(rgb.convert("L"), dtype=np.float32)
+        lap = np.abs(
+            gray[1:-1, 1:-1] * 4 - gray[:-2, 1:-1] - gray[2:, 1:-1] - gray[1:-1, :-2] - gray[1:-1, 2:]
+        )
+        step = tile // 2
+        scored = []
+        for y in range(0, h - tile + 1, step):
+            for x in range(0, w - tile + 1, step):
+                region = lap[y:min(y + tile, lap.shape[0]), x:min(x + tile, lap.shape[1])]
+                scored.append((float(region.var()) if region.size else 0.0, x, y))
+        scored.sort(reverse=True)
+        picks: List[tuple] = []
+        for _, x, y in scored:
+            if all(abs(x - px) >= tile or abs(y - py) >= tile for px, py in picks):
+                picks.append((x, y))
+            if len(picks) >= n:
+                break
+        return [(x, y, x + tile, y + tile) for x, y in picks]
+
+    def _prepare_inspection_bytes(self, image_path: Path, n_crops: int) -> Tuple[bytes, int]:
+        """
+        Full image (<=1024 px) + n native 100%-zoom detail crops side by side in ONE JPEG,
+        so a single free-tier vision call sees what reviewers see at 100% zoom.
+        Returns (jpeg_bytes, crops_used).
+        """
+        with Image.open(image_path) as raw_img:
+            full = ImageOps.exif_transpose(raw_img).convert("RGB")
+        boxes = self._pick_detail_tiles(full, n_crops)
+        thumb = full.copy()
+        thumb.thumbnail((1024, 1024))
+        if not boxes:
+            buf = io.BytesIO()
+            thumb.save(buf, format="JPEG", quality=85)
+            return buf.getvalue(), 0
+        tile = 512
+        height = max(thumb.height, tile * len(boxes))
+        sheet = Image.new("RGB", (thumb.width + 16 + tile, height), (32, 32, 32))
+        sheet.paste(thumb, (0, 0))
+        for i, box in enumerate(boxes):
+            sheet.paste(full.crop(box), (thumb.width + 16, i * tile))
+        buf = io.BytesIO()
+        sheet.save(buf, format="JPEG", quality=88)
+        return buf.getvalue(), len(boxes)
 
     def audit_and_generate_metadata(
         self,
@@ -101,8 +153,13 @@ class VisionQAAuditor:
                 "provider": "offline_local_metadata",
             }
 
+        crops_used = 0
         try:
-            thumb_bytes = self._prepare_thumbnail_bytes(image_path)
+            n_crops = int(getattr(self.config, "qa_detail_crops", 0) or 0)
+            if n_crops > 0:
+                thumb_bytes, crops_used = self._prepare_inspection_bytes(image_path, n_crops)
+            else:
+                thumb_bytes = self._prepare_thumbnail_bytes(image_path)
         except Exception as e:
             return {
                 "passed": False,
@@ -177,6 +234,13 @@ class VisionQAAuditor:
             f"({'isolated cutout on white/transparent background' if asset_type == 'isolated' else 'full-scene photograph/backdrop'}). "
             f"Context hint: {theme_hint}.{quant_summary} Evaluate quality and generate Adobe Stock SEO metadata."
         )
+        if crops_used:
+            user_prompt += (
+                f" LAYOUT: the LEFT panel is the whole image downscaled; the {crops_used} RIGHT panel(s) are "
+                "native 100%-zoom crops of the most detailed areas. Judge sharpness, waxy/plastic texture, "
+                "garbled text, warped hands and GAN crosshatch on the RIGHT crops (that is what the reviewer sees). "
+                "Write title/keywords from the LEFT panel only."
+            )
 
         data, provider = self.llm.analyze_image_json(
             image_bytes=thumb_bytes,
@@ -202,6 +266,7 @@ class VisionQAAuditor:
                 "score": 0.85,
                 "detected_issues": [],
                 "reasons": [f"Vision API unavailable ({provider}); fell back to local metadata."],
+                "deferred": bool(getattr(self.config, "defer_on_vision_outage", False)),
                 "title": title,
                 "keywords": keywords,
                 "category_id": cat_id,
@@ -408,6 +473,7 @@ class VisionQAAuditor:
                 "score": 0.85,
                 "detected_issues": [],
                 "reasons": [f"Vision API unavailable ({provider}); fell back to local video metadata."],
+                "deferred": bool(getattr(self.config, "defer_on_vision_outage", False)),
                 "title": title,
                 "keywords": keywords,
                 "category_id": cat_id,

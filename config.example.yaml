@@ -35,6 +35,7 @@ upscaling:
   pre_upscale_sharpen_laplacian_threshold: 300.0
   pre_upscale_sharpen_radius: 1.0
   pre_upscale_sharpen_amount: 0.5
+  adaptive_scale: true                # 2-4 MP sources use 2x instead of 4x (less invented GAN texture)
   models:
     isolated: "ultramix-balanced-4x"
     scene: "high-fidelity-4x"
@@ -76,7 +77,7 @@ validation:
   max_keyword_overlap_ratio: 0.65
   enable_quantitative_qc: true
   quant_min_laplacian_var: 100.0
-  quant_max_white_bg_std: 10.0
+  quant_max_white_bg_std: 14.0
   quant_min_white_bg_mean: 235.0
   quant_max_white_bg_noise_var: 5.0
   quant_max_halo_intensity: 0.15
@@ -84,6 +85,8 @@ validation:
   text_detection_enabled: true
   text_reject: true
   text_min_confidence: 0.5
+  watermark_check_enabled: true      # Visible Gemini/Flow sparkle watermark (bottom-right) on images + video frames
+  watermark_reject: true             # false = warning only
   enable_visual_clustering: true
   max_variations_per_cluster: 3
   orb_min_good_matches: 25
@@ -121,6 +124,8 @@ free_tier:
   min_delay_sec: 4.5
   enable_ai_qa: true
   enable_vision_metadata: true
+  defer_on_vision_outage: true       # All Vision APIs rate-limited -> keep asset in raw/ for next run (never export unchecked)
+  qa_detail_crops: 2                 # 100%-zoom detail crops added to the Vision QC image (0 = off)
 
 research:
   prompts_dir: null                  # null saves to <base_dir>/prompts (default: ~/Desktop/microstock_generator/prompts)
@@ -128,9 +133,9 @@ research:
   horizon_min_days: 90
   horizon_max_days: 120
   history_retention_days: 120
-  events_per_day: 5
-  prompts_per_type_per_event: 3
-  design_assets_per_event: 5         # Overlay + Texture + Banner + Decor PNG + Icon per Global Event (0 = off)
+  events_per_day: 2                  # 2 events x (2 Scene + 2 Isolated + 2 Video + 2 Design) = 16 prompts/day
+  prompts_per_type_per_event: 2
+  design_assets_per_event: 2         # 2 rotating Design Assets per Global Event (0 = off)
   event_cooldown_days: 45
   event_horizon_min_days: 45
   event_horizon_max_days: 150
@@ -157,6 +162,8 @@ upload:
   staggered_enabled: true
   staggered_max_files_per_day: 5
   staggered_interval_hours: 24
+  priority_by_event_date: true       # Seasonal batches nearest their event (but still reachable) upload first
+  min_lead_days: 21                  # Event batches closer than this go last (too late for this season)
 
 video:
   ffmpeg_bin: null
@@ -168,7 +175,7 @@ video:
   allowed_resolutions: ["1920x1080", "2048x1080", "3840x2160", "4096x2160", "4096x2304", "1080x1920", "2160x3840", "2160x4096", "2304x4096"]
   max_file_size_mb: 3900.0
   strip_audio: true
-  export_profile: "prores_hq"
+  export_profile: "h264_adobe"         # "h264_adobe" (20M HD / 45M 4K CBR .mp4, default), "prores_hq" (ProRes 422 HQ .mov: huge files, no gain from Veo H.264), or "h264_crf"
   codec: "libx264"
   pixel_format: "yuv420p"
   crf: 18
@@ -180,6 +187,11 @@ video:
   preset: "medium"
   conform_nonstandard_fps: true
   thumbnail_check_sec: 5.0
+  remux_if_compliant: true             # Compliant H.264 source (res/fps/bitrate OK) -> lossless copy, no re-encode
+  motion_qc_enabled: true              # Frame-to-frame jump check (morph pop / flicker mid-clip), warning in log
+  motion_qc_samples: 12
+  motion_qc_max_spike_ratio: 4.0
+  max_variations_per_concept: 3        # Adobe: > 3 similar clips = spam
   default_prompt_count: 10
   horizon_min_days: 60
   horizon_max_days: 120

@@ -17,7 +17,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape as xml_escape
@@ -30,13 +30,42 @@ from .outcomes import ReviewOutcomes, style_from_prompt
 UPLOADABLE_EXTS = {".jpg", ".jpeg", ".png", ".mp4", ".mov"}
 
 
+def batch_priority(batch_name: str, today: Optional[date] = None, min_lead_days: int = 21) -> Tuple[int, int]:
+    """
+    Upload priority of a batch folder: (tier, days_until_event); lower sorts first.
+      tier 0: seasonal event 'min_lead_days'..120 days ahead (send now or miss the buying window)
+      tier 1: evergreen / unknown folders, or events further ahead
+      tier 2: event closer than 'min_lead_days' (too late for this year: review + indexing take weeks)
+    """
+    try:
+        from .global_events import find_event_for_folder, next_event_date
+    except Exception:  # pragma: no cover
+        return (1, 9999)
+    ref = today or date.today()
+    spec = find_event_for_folder(batch_name)
+    nd = next_event_date(spec, ref) if spec else None
+    if nd is None:
+        return (1, 9999)
+    days = (nd - ref).days
+    if days < max(0, int(min_lead_days)):
+        return (2, days)
+    if days <= 120:
+        return (0, days)
+    return (1, days)
+
+
 def split_into_staggered_batches(
     pending: List[Tuple[Path, Path]],
     max_per_day: int = 5,
+    priority_by_event_date: bool = False,
+    min_lead_days: int = 21,
+    today: Optional[date] = None,
 ) -> List[List[Tuple[Path, Path]]]:
     """
     Interleave pending files across different batch folders (concept diversification)
     and chunk into daily sub-batches of at most `max_per_day` files.
+    With priority_by_event_date, seasonal batches whose event is closest (but still reachable)
+    go first; files are interleaved within each priority tier.
     """
     if not pending:
         return []
@@ -48,11 +77,20 @@ def split_into_staggered_batches(
 
     # Round-robin across batches so every daily sub-batch mixes distinct themes
     interleaved: List[Tuple[Path, Path]] = []
-    queues = [list(by_batch[k]) for k in sorted(by_batch.keys())]
-    while any(queues):
-        for q in queues:
-            if q:
-                interleaved.append(q.pop(0))
+    if priority_by_event_date:
+        prio = {k: batch_priority(k, today=today, min_lead_days=min_lead_days) for k in by_batch}
+        tiers: Dict[int, List[str]] = {}
+        for k in sorted(by_batch.keys(), key=lambda k: (prio[k], k)):
+            tiers.setdefault(prio[k][0], []).append(k)
+        tier_keys = [tiers[t] for t in sorted(tiers)]
+    else:
+        tier_keys = [sorted(by_batch.keys())]
+    for keys in tier_keys:
+        queues = [list(by_batch[k]) for k in keys]
+        while any(queues):
+            for q in queues:
+                if q:
+                    interleaved.append(q.pop(0))
 
     return [interleaved[i:i + limit] for i in range(0, len(interleaved), limit)]
 
@@ -393,7 +431,8 @@ class AdobeSFTPUploader:
                         ],
                         capture_output=True,
                         text=True,
-                        timeout=600,
+                        # >= 600 s, plus ~2 s per MB (4 Mbps uplink) so large video files are not cut off
+                        timeout=max(600, int(file_path.stat().st_size / (1024 * 1024) * 2)),
                     )
                     if proc.returncode == 0:
                         ok = True
@@ -418,6 +457,27 @@ class AdobeSFTPUploader:
                 pass
 
         return uploaded, failed, uploaded_names
+
+    def _log_queue_health(self, pending, sub_batches, daily_limit: int, log_callback=print) -> None:
+        """Warn when the backlog outgrows upload capacity, and list seasonal batches already too late."""
+        if len(sub_batches) > 14:
+            log_callback(
+                f"⚠️ Upload backlog = {len(sub_batches)} days at {daily_limit}/day. Production outpaces upload: "
+                "lower research.events_per_day / design_assets_per_event, or raise upload.staggered_max_files_per_day "
+                "(Adobe's weekly submit limit also drops when the acceptance rate is low)."
+            )
+        min_lead = int(getattr(self.config, "upload_min_lead_days", 21))
+        late = set()
+        for fp, _ in pending:
+            bk = fp.parent.parent.name if fp.parent.name == "result" else fp.parent.name
+            tier, days = batch_priority(bk, min_lead_days=min_lead)
+            if tier == 2:
+                late.add(f"{bk} ({days}d)")
+        if late:
+            log_callback(
+                f"⚠️ Too close to their event (< {min_lead} days, sent last; they will sell next season): "
+                + ", ".join(sorted(late))
+            )
 
     @staticmethod
     def _log_pending_reviews(
@@ -477,12 +537,18 @@ class AdobeSFTPUploader:
         state: Optional[StaggeredUploadState] = None
 
         if use_staggered:
-            sub_batches = split_into_staggered_batches(pending, max_per_day=daily_limit)
+            sub_batches = split_into_staggered_batches(
+                pending,
+                max_per_day=daily_limit,
+                priority_by_event_date=bool(getattr(self.config, "upload_priority_by_event_date", True)),
+                min_lead_days=int(getattr(self.config, "upload_min_lead_days", 21)),
+            )
             batch_to_send = sub_batches[0]
             log_callback(
                 f"🗓️  Staggered Upload Mode: {len(pending)} pending file(s) split into "
                 f"{len(sub_batches)} daily sub-batch(es) (max {daily_limit}/day, {interval_hours}h interval)"
             )
+            self._log_queue_health(pending, sub_batches, daily_limit, log_callback)
 
         if dry_run:
             log_callback("🔍 UPLOAD DRY-RUN (no files transferred):")
@@ -579,7 +645,8 @@ class AdobeSFTPUploader:
                 "\n📋 NEXT (1-MINUTE HYBRID FINALIZATION ON ADOBE STOCK PORTAL):\n"
                 "  1. Open https://contributor.stock.adobe.com/ -> Uploaded Files (New)\n"
                 "  2. Upload 'adobe_stock_metadata.csv' from each batch's result/ folder (if ExifTool wasn't used)\n"
-                "  3. Select All -> Check 'Created using generative AI tools' -> Click 'Submit for Review'"
+                "  3. Select All -> Check 'Created using generative AI tools' + 'People and Property are fictional'\n"
+                "     -> File type: Photos only for camera-plausible photoreal, otherwise Illustrations -> 'Submit for Review'"
             )
 
         return {

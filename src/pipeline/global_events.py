@@ -12,7 +12,7 @@ import json
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 GLOBAL_TREND_REGIONS: List[str] = ["US", "GB", "DE", "JP", "AU", "SG", "CA", "FR", "ID", "IN"]
 
@@ -44,6 +44,56 @@ def resolve_event_year(month: int, ref_today: Optional[date] = None) -> int:
     if month < ref.month:
         return ref.year + 1
     return ref.year
+
+
+# Lunar / lunisolar holidays move every year: a fixed catalog month drifts by up to a month.
+# (month, day) of the main day; years not listed fall back to the catalog month (day 15).
+MOVING_EVENT_DATES: Dict[str, Dict[int, Tuple[int, int]]] = {
+    "lunar_new_year": {2027: (2, 6), 2028: (1, 26), 2029: (2, 13)},
+    "ramadan_kareem": {2027: (2, 8), 2028: (1, 28), 2029: (1, 16)},
+    "eid_mubarak": {2027: (3, 10), 2028: (2, 27), 2029: (2, 14)},
+    "holi_colors": {2027: (3, 22), 2028: (3, 11), 2029: (3, 1)},
+    "easter_spring_brunch": {2027: (3, 28), 2028: (4, 16), 2029: (4, 1)},
+    "mid_autumn_mooncake": {2027: (9, 15), 2028: (10, 3), 2029: (9, 22)},
+    "diwali_festival_lights": {2027: (10, 29), 2028: (10, 17), 2029: (11, 5)},
+}
+
+
+def event_date_for_year(spec: Dict[str, Any], year: int) -> Optional[date]:
+    """Main day of a catalog event in `year` (moving holidays from MOVING_EVENT_DATES)."""
+    month = int(spec.get("month", 0) or 0)
+    if spec.get("evergreen") or month == 0:
+        return None
+    md = MOVING_EVENT_DATES.get(str(spec.get("event_id", "")), {}).get(year)
+    if md:
+        return date(year, md[0], md[1])
+    return date(year, month, int(spec.get("day", 15) or 15))
+
+
+def next_event_date(spec: Dict[str, Any], ref_today: Optional[date] = None) -> Optional[date]:
+    """Next occurrence (on or after ref_today) of a catalog event; None for evergreen events."""
+    ref = ref_today or date.today()
+    for yr in (ref.year, ref.year + 1, ref.year + 2):
+        d = event_date_for_year(spec, yr)
+        if d is None:
+            return None
+        if d >= ref:
+            return d
+    return None
+
+
+def find_event_for_folder(folder_name: str) -> Optional[Dict[str, Any]]:
+    """Catalog event whose folder_slug matches a batch folder name (also '<slug>_fx' design folders)."""
+    name = (folder_name or "").strip().lower()
+    if name.endswith("_fx"):
+        name = name[:-3]
+    best = None
+    for spec in GLOBAL_EVENTS_CATALOG:
+        slug = str(spec.get("folder_slug", "")).lower()
+        if slug and (name == slug or name.startswith(slug + "_") or name.startswith(slug)):
+            if best is None or len(slug) > len(str(best.get("folder_slug", ""))):
+                best = spec
+    return best
 
 
 def daily_trend_regions(today: Optional[date] = None, n: int = 2) -> List[str]:
@@ -1491,17 +1541,20 @@ def _hydrate_event(spec: Dict[str, Any], ref_today: date, min_lead_days: int = 0
         )
         hydrated["year"] = ref_today.year
         return hydrated
-    yr = resolve_event_year(int(spec["month"]), ref_today=ref_today)
-    # Backlog mode: an event that is already in season (or closer than the upload lead time) targets next year
-    if min_lead_days > 0:
-        months_ahead = (int(spec["month"]) - ref_today.month) % 12
-        if months_ahead * 30 < min_lead_days:
-            yr = ref_today.year + 1 if int(spec["month"]) >= ref_today.month else yr
+    nd = next_event_date(spec, ref_today)
+    if nd is None:
+        nd = date(resolve_event_year(int(spec["month"]), ref_today=ref_today), int(spec["month"]), 15)
+    # Backlog mode: an event closer than the upload lead time targets its next occurrence
+    if min_lead_days > 0 and (nd - ref_today).days < min_lead_days:
+        nd = next_event_date(spec, nd + timedelta(days=1)) or nd.replace(year=nd.year + 1)
+    yr = nd.year
     zodiac = lunar_zodiac_for_year(yr)
     name = spec["name_tpl"].format(year=yr, next_year=yr + 1, zodiac=zodiac)
     hydrated = dict(spec)
     hydrated["name"] = name
     hydrated["year"] = yr
+    hydrated["event_date"] = nd.isoformat()
+    hydrated["month"] = nd.month
     return hydrated
 
 
@@ -1542,6 +1595,25 @@ def _custom_niche_event(niche_focus: str, ref_today: date) -> Dict[str, Any]:
     }
 
 
+def _demand_niche_events(ref_today: date) -> List[Dict[str, Any]]:
+    """Evergreen atom-niche events from the Adobe buyer-demand ladders (adobe_stock_rules.NICHE_LADDERS)."""
+    try:
+        from .adobe_stock_rules import NICHE_LADDERS
+    except Exception:  # pragma: no cover
+        return []
+    out: List[Dict[str, Any]] = []
+    for root, ladders in NICHE_LADDERS.items():
+        for ladder in ladders:
+            ev = _custom_niche_event(ladder[-1], ref_today)
+            ev["event_id"] = "niche_" + ev["event_id"][len("custom_"):]
+            ev["category"] = f"Demand niche: {root}"
+            ev["buyer"] = f"{ladder[1]} / {ladder[2]} buyers (evergreen, high demand vs supply)"
+            ev["evergreen"] = True
+            ev["prehydrated"] = True
+            out.append(ev)
+    return out
+
+
 def select_daily_global_events(
     count: int = 5,
     history: Optional[EventHistory] = None,
@@ -1566,6 +1638,12 @@ def select_daily_global_events(
         cur = (cur + timedelta(days=32)).replace(day=1)
 
     recent_ids = set(history.recent_event_ids() if history else [])
+    window_end = (end_target.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    window_start = start_target.replace(day=1)
+
+    def _in_window(spec: Dict[str, Any]) -> bool:
+        nd = next_event_date(spec, window_start)
+        return nd is not None and nd <= window_end
 
     # Handle explicit niche focus (e.g. "Lunar Chinese New Year 2027")
     if niche_focus and niche_focus.strip():
@@ -1594,14 +1672,14 @@ def select_daily_global_events(
             for spec in GLOBAL_EVENTS_CATALOG:
                 if len(selected) >= count:
                     break
-                if spec["month"] in target_months and spec["event_id"] not in used and spec["event_id"] not in recent_ids:
+                if _in_window(spec) and spec["event_id"] not in used and spec["event_id"] not in recent_ids:
                     selected.append(_hydrate_event(spec, ref))
                     used.add(spec["event_id"])
         return selected[:count]
 
     # Normal daily global rotation: primary forward window first (sorted by Adobe Stock demand_score), then expand across full catalog if needed
     window_pool = sorted(
-        [s for s in GLOBAL_EVENTS_CATALOG if s["month"] in target_months or s.get("evergreen")],
+        [s for s in GLOBAL_EVENTS_CATALOG if _in_window(s) or s.get("evergreen")],
         key=lambda s: s.get("demand_score", 80),
         reverse=True,
     )
@@ -1623,7 +1701,16 @@ def select_daily_global_events(
         key=lambda s: used_order.index(s["event_id"]) if s["event_id"] in used_order else -1,
     )
 
-    candidate_pool = fresh_window + fresh_global + stale_pool
+    # When in-season events are used up, fill with evergreen buyer-demand atom niches (always sell,
+    # never out of season) BEFORE falling back to off-season catalog events or repeats.
+    demand_pool = [
+        n for n in _demand_niche_events(ref) if n["event_id"] not in recent_ids
+    ]
+    if demand_pool:
+        d_shift = ref.toordinal() % len(demand_pool)
+        demand_pool = demand_pool[d_shift:] + demand_pool[:d_shift]
+
+    candidate_pool = fresh_window + demand_pool + fresh_global + stale_pool
 
     chosen: List[Dict[str, Any]] = []
     chosen_ids: set = set()
@@ -1637,7 +1724,7 @@ def select_daily_global_events(
             continue
         if spec["category"] in chosen_categories:
             continue
-        chosen.append(_hydrate_event(spec, ref))
+        chosen.append(spec if spec.get("prehydrated") else _hydrate_event(spec, ref))
         chosen_ids.add(spec["event_id"])
         chosen_categories.add(spec["category"])
 
@@ -1647,7 +1734,7 @@ def select_daily_global_events(
             break
         if spec["event_id"] in chosen_ids:
             continue
-        chosen.append(_hydrate_event(spec, ref))
+        chosen.append(spec if spec.get("prehydrated") else _hydrate_event(spec, ref))
         chosen_ids.add(spec["event_id"])
 
     return chosen

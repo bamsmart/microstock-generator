@@ -13,16 +13,33 @@ A **$0 / Free-Tier Hybrid Microstock Automation Pipeline (v3.3)** covering **hig
 ---
 
 ## 📑 Table of Contents
-1. [End-to-End Pipeline Architecture](#end-to-end-pipeline-architecture)
-2. [Core v3.3 Capabilities](#core-v33-capabilities)
-3. [Quick Start (1-Click Launchers)](#quick-start-1-click-launchers)
-4. [Free-Tier AI Setup (Optional, $0)](#free-tier-ai-setup-optional-0)
-5. [Folder Structure](#folder-structure)
-6. [CLI Reference & Scheduled Automation](#cli-reference--scheduled-automation)
-7. [Configuration (`config.yaml`)](#configuration-configyaml)
-8. [Global Event Catalog (43 Commercial Events)](#global-event-catalog-43-commercial-events)
-9. [Microstock Compliance & Skills](#microstock-compliance--skills)
-10. [Security, Troubleshooting & License](#security-troubleshooting--license)
+1. [Project Purpose & Mission](#project-purpose--mission)
+2. [End-to-End Pipeline Architecture](#end-to-end-pipeline-architecture)
+3. [Core v3.3 Capabilities](#core-v33-capabilities)
+4. [Quick Start (1-Click Launchers)](#quick-start-1-click-launchers)
+5. [Free-Tier AI Setup (Optional, $0)](#free-tier-ai-setup-optional-0)
+6. [Folder Structure](#folder-structure)
+7. [CLI Reference & Scheduled Automation](#cli-reference--scheduled-automation)
+8. [Configuration (`config.yaml`)](#configuration-configyaml)
+9. [Global Event Catalog (43 Commercial Events)](#global-event-catalog-43-commercial-events)
+10. [Microstock Compliance & Skills](#microstock-compliance--skills)
+11. [Security, Troubleshooting & License](#security-troubleshooting--license)
+
+---
+
+## Project Purpose & Mission
+
+**Microstock Generator** is built for one clear goal: **consistently producing the highest-demanded commercial stock assets (photos, transparent PNG cutouts, design assets, and videos) that pass Adobe Stock and major microstock marketplaces with zero rejection and zero quality issues — at $0 operational cost.**
+
+Rather than generating random AI visuals and hoping they survive moderation, the pipeline enforces two strict pillars end to end:
+
+1. **Highest-Demanded Commercial Assets (Sellability First):**
+   - Targets buyer demand **3–4 months ahead** (`H-45..H-150`) across 43 Global Commercial Events & evergreen high-value verticals (hard-to-photograph B2B concepts, healthcare/wellness, sustainability, copy-space layouts, isolated everyday/seasonal PNGs, Local Flavor, and VFX/motion loops).
+   - Validates demand vs. competition via **Market Signals** (Pixabay / Shutterstock / Pexels / opt-in Apify with persistent hard quota limits, zero-key safe) and feeds real Adobe review outcomes (`--import-review` / `--review-report`) back into Step 1 research.
+   - Keeps daily output lean and high-signal (**16 prompts/day** aligned with **5 staggered uploads/day**) with 120-day anti-repeat memory and style rotation (max 3 iterations/subject).
+2. **Zero Rejection & Zero Quality Issues (Curator-Grade Guardrails):**
+   - **Pre-generation protection (saves Flow/Gemini credits):** Blocks IP/brand/artist/newsworthy risks, CGI buzzwords, and **QA-killer video triggers** (financial charts, dashboards, UI screens, digits, clocks, hands, whip pans) *before* spending 24 credits/clip on Google Flow.
+   - **Pre-upload technical & visual gating:** Smart Quantitative QC (border-adaptive sharpness, dark-canvas `#000000` overlay support, smooth-surface `blur_effect` handoff, white background uniformity), **Apple Vision / Tesseract OCR** text-in-image gate (images + video 5s thumbnails), **Gemini/Flow sparkle watermark detection**, **100%-zoom detail-crop Vision QC** with fail-closed outage deferral, anti-similar-content dedup (pHash + ORB clustering + OpenCLIP), accurate **Photos vs. Illustrations** metadata auditing (max 49 keywords), lossless video remuxing, and motion-jump QC.
 
 ---
 
@@ -30,21 +47,21 @@ A **$0 / Free-Tier Hybrid Microstock Automation Pipeline (v3.3)** covering **hig
 
 ```mermaid
 flowchart TD
-    S1["Step 1: Step1_Research_Prompts.command<br>43 Global Events H-45..H-150 + Trends RSS + AI Director (Opus 5.5)"] --> P1["prompts/: 4 Separate .txt Files (*_director.txt) + .json<br>prompts_scene_jpg_*_director.txt (Gemini 3:2)<br>prompts_isolated_png_*_director.txt (Google Flow 1:1)<br>prompts_design_assets_*_director.txt (Overlay/Texture/Banner/Icon)<br>prompts_video_mov_*.txt (Google Flow .mov)"]
-    P1 --> S2["Manual Generate & Drop<br>Save raw .jpg / .png / .mp4 / .mov into <batch>/raw/"]
+    S1["Step 1: Step1_Research_Prompts.command<br>43 Global Events H-45..H-150 + Market Signals + AI Director (Opus 5.5)"] --> P1["prompts/: 4 Separate .txt Files (*_director.txt) + .json<br>prompts_scene_jpg_*_director.txt (Gemini 3:2)<br>prompts_isolated_png_*_director.txt (Google Flow 1:1)<br>prompts_design_assets_*_director.txt (Overlay/Texture/Banner/Icon)<br>prompts_video_mov_*_director.txt (Google Flow .mov, QA-Safe)"]
+    P1 --> S2["Manual Generate & Drop<br>Save raw 2K/4K .jpg/.png & 1080p/4K .mp4/.mov into <batch>/raw/"]
 
     S2 --> IMG["Images Pipeline (Step 2)"]
     S2 --> VID["Videos Pipeline (Step 2 - 35% Royalty)"]
 
     IMG --> B["[1/5] Corrupt Preflight + pHash Dedup<br>Within-batch <=6 & Global Portfolio <=9 -> rejected_similar/"]
-    B --> QG["[1b/5] Quantitative QC Gate<br>Laplacian >=100, WhiteBG std<10 / noise<5, OuterHalo<0.15, ICC"]
+    B --> QG["[1b/5] Quantitative QC + OCR + Watermark Gate<br>Border-Adaptive Laplacian, Dark-Overlay ROI, WhiteBG std<14, Apple Vision OCR, Sparkle Check"]
     QG --> ORB["[1c/5] ORB Visual Clustering<br>Max 3 variations/concept + Min 4 concepts/batch"]
-    ORB --> V["[2/5] Free-Tier Vision QC + 3-Tier SEO<br>Includes quant metrics + Prompt Auto-Rename -> rejected_ai_qa/"]
-    V --> U["[3/5] Pre-Upscale USM (<300) + Smart Upscayl 4x<br>Staging sharpening copy + Skips >= 12 MP"]
+    ORB --> V["[2/5] Free-Tier 100%-Zoom Vision QC + 3-Tier SEO<br>Thumbnail + 2x 100% Detail Crops + Fail-Closed Deferral -> rejected_ai_qa/"]
+    V --> U["[3/5] Pre-Upscale USM (<300) + Adaptive Upscayl<br>2x for 2-4 MP, 4x if <2 MP, Skips >= 4 MP/12 MP"]
     U --> PP["[4/5] Border-Connected White Matte (>244 -> #FFFFFF)<br>BiRefNet/PyMatting PNG (feather 0.5) or sRGB 95% JPEG | Lanczos <= 20 MP"]
-    PP --> QA["[5/5] Hard-Reject IQA + Auto-Diversify SEO + XMP/CSV<br>blur<=0.45, noise<=12, halo<=0.25, 4-100 MP -> rejected_qa/"]
+    PP --> QA["[5/5] Hard-Reject IQA + Photos/Illustrations Audit + XMP/CSV<br>blur<=0.45, noise<=12, halo<=0.25, max 49 kw -> rejected_qa/"]
 
-    VID --> VP["5-60s & 1080p/4K Preflight + 3-Frame t=5s Vision QC<br>FFmpeg -an + ProRes 422 HQ .mov (default) or H.264 .mp4"]
+    VID --> VP["5-60s & 1080p/4K Preflight + 5s OCR/Watermark + Motion QC<br>FFmpeg -an + Lossless Remux or H.264 20M/45M .mp4 (default)"]
 
     QA -->|"PASSED ✅"| RES["<batch>/result/ + Dark-BG QA Sheet<br>Assets + adobe_stock_metadata.csv + manifest.json"]
     VP -->|"PASSED ✅"| RES
@@ -60,17 +77,17 @@ flowchart TD
   - `prompts_scene_jpg_<ts>.txt` — **Gemini** Scene photography (`3:2`, `.jpg` output).
   - `prompts_isolated_png_<ts>.txt` — **Google Flow** Isolated flat digital `#FFFFFF` cutouts (`1:1`, `.png` output, richly colored opaque tactile subjects, zero `"softbox"`/`"studio sweep"`).
   - `prompts_design_assets_<ts>.txt` — **Design Assets** (Screen-blend Overlays on `#000000`, Seamless Textures, Banners, Decor PNGs, and Icons).
-  - `prompts_video_mov_<ts>.txt` — **Google Flow (Veo)** AI motion clips (`16:9` / `9:16`, `.mov` output).
-  - **Adobe Stock AI Director (Claude Opus >= 5.5, Subscription-Only):** `Step1_Research_Prompts.command` runs `--director` via the local `claude -p` CLI using a `claude.ai` subscription (stripping `ANTHROPIC_API_KEY` and cloud billing env vars), validates locked IDs/filenames, writes `*_director.txt`, and removes the superseded raw `.txt` (keeping the original if the director is skipped or unavailable).
+  - `prompts_video_mov_<ts>.txt` — **Google Flow (Veo)** AI motion clips (`16:9` / `9:16`, `.mov`/`.mp4` output) protected by **4-layer pre-generation QA guards** (`assess_video_qa_risk` + `lint_video_prompt` + LLM rules + AI Director brief) that block chart/dashboard/UI/number/hand/whip-pan triggers *before* spending 24 Flow credits.
+  - **Adobe Stock AI Director (Claude Opus >= 5.5, Subscription-Only):** `Step1_Research_Prompts.command` runs `--director` via the local `claude -p` CLI using a `claude.ai` subscription (stripping `ANTHROPIC_API_KEY` and cloud billing env vars), refines **all 4 sheets including `prompts_video_mov_*.txt`** (`PROMPT (COPY BELOW):` and `PROMPT (COPY TO GOOGLE FLOW):`), validates locked IDs/filenames, writes `*_director.txt`, and removes the superseded raw `.txt`.
 - **Anti-Similar-Content Defense (Global pHash + ORB Clustering + Auto-Diversified SEO + OpenCLIP):** Checks within-batch pHash (`<= 6`), cross-batch `.portfolio_index.json` pHash (`<= 9`, rejecting Hamming distance `< 10`), ORB + Lowe ratio visual clustering (**Max 3 variations per concept**, **Min 4 distinct concepts per batch**, `enforce_batch_diversity: true`), **auto-diversifies keywords** when portfolio overlap exceeds `65%` (promoting unique tags to top-10 slots before XMP/CSV export), and supports optional OpenCLIP `ViT-B-32` cosine similarity (`>= 0.92`).
-- **Pre-LLM Quantitative QC, Strict Vision QC & Hard-Reject Scientific IQA:** Measures 4 MP ROI Laplacian sharpness (`>= 100.0`), 2px-eroded `#FFFFFF` floor uniformity (`std < 10.0`) & true high-frequency noise (`var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before Vision QC; injects Step-1 matched theme/buyer context + quant metrics into **strict Vision QC** (`passed` requires `score >= 0.78` and `0 detected_issues`, strips `"white background"` from transparent PNG titles/keywords); applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) when `Laplacian < 300.0`; and **hard-rejects** final outputs failing `blur_effect > 0.45`, `noise_sigma > 12.0`, or `halo_score > 0.25`.
+- **Pre-LLM Smart Quantitative QC, Strict 100%-Zoom Vision QC, Watermark Gate & Fail-Closed Outage Guard:** Measures border-adaptive isolated foreground sharpness & dark-canvas (`#000000`) overlay active-pixel sharpness (`Laplacian >= 100.0`, with smooth minimalist surface handoff to Vision QC when `40 <= lap < 100` & `blur_effect <= 0.38`), `#FFFFFF` floor uniformity (`std < 14.0`, `mean >= 235`) & high-frequency noise (`var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before Vision QC; checks bottom-right **Gemini/Flow sparkle watermarks** (`watermark_detector.py`, ignoring starfields); builds a composite inspection sheet combining the 1024px thumbnail with **2 native 100%-zoom detail crops** (`qa_detail_crops: 2`); **defers assets in `raw/`** instead of passing them unchecked when Vision APIs hit rate limits (`defer_on_vision_outage: true`); injects Step-1 matched theme/buyer context + quant metrics into **strict Vision QC** (`passed` requires `score >= 0.78` and `0 detected_issues`, strips `"white background"` from transparent PNG titles/keywords); applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) when `Laplacian < 300.0`; and **hard-rejects** final outputs failing `blur_effect > 0.45`, `noise_sigma > 12.0`, or `halo_score > 0.25`.
 - **Border-Connected Anti-Halo Matting, Enclosed-Window Punching & 16–20 MP Supersampling:** Flattens only **border-connected exterior** near-white pixels (`RGB > 244 -> #FFFFFF`, preserving interior specular highlights) prior to BiRefNet-Lite + Guided Filter + enclosed `#FFFFFF` window/sliver punching + Color-Projection Matting + background-aware `fill_interior_pinholes` + configurable `feather_radius` (`0.5` crisp hard-edge) + PyMatting `estimate_foreground_ml` (MIT), skips Upscayl when raw inputs are already `>= 12 MP`, caps output at `<= 20 MP` via Lanczos, and exports sRGB `IEC61966-2.1` assets + pure-Python lossless Adobe XMP/EXIF.
 - **Per-File Incremental Manifest & Prompt Auto-Naming:** SHA-256 `raw_hash` tracking in `result/manifest.json` processes only newly added files; `prompts_*.json` auto-renames random generator filenames to SEO stems (`<= 30 chars`) while strictly preserving `.jpg`/`.png`/`.mov`/`.mp4`.
-- **FFmpeg ProRes `.mov` / H.264 Video Processing:** Strips native Veo audio (`-an`), normalizes non-standard framerates (e.g. `48 -> 30 fps`), exports **Apple ProRes 422 HQ `.mov`** (`yuv422p10le`, `bt709`, default) or `h264_adobe` CBR `.mp4`, audits a 3-frame `t=5.0s` thumbnail filmstrip via Vision QC, and renders `qa_video_contact_sheet.jpg`.
-- **Staggered SFTP Upload Scheduler (`--staggered`):** Distributes uploads round-robin across batches capped at `5 files / 24h` (default) using `.upload_schedule_state.json` to prevent Adobe Stock spam/velocity flags.
-- **Adobe Stock Gen-AI Rulebook (`adobe_stock_rules.py`):** Unified compliance guard across prompts (photo & video), metadata (max `49` keywords, IP/government/fictional-character/newsworthy/AI-label stripping), style rotation (max `3` iterations per subject), niche drilling, and upscale-ratio warnings.
+- **FFmpeg Lossless Remux / H.264 & ProRes Video Processing + Motion QC:** Strips native Veo audio (`-an`), **losslessly remuxes** already-compliant H.264 clips without re-encoding (`remux_if_compliant: true`), normalizes non-standard framerates (e.g. `48 -> 30 fps`), exports **`h264_adobe` CBR `.mp4`** (default: 20M HD / 45M 4K) or optional Apple ProRes 422 HQ `.mov`, runs **frame-to-frame motion consistency QC** (`motion_qc_enabled: true`) to flag mid-clip morph jumps/flicker, checks corner watermarks, caps similar clips at `3` per concept, audits a 3-frame `t=5.0s` thumbnail filmstrip via Vision QC, and renders `qa_video_contact_sheet.jpg`.
+- **Event-Prioritized Staggered SFTP Upload Scheduler (`--staggered`):** Distributes uploads capped at `5 files / 24h` (default) using `.upload_schedule_state.json`, prioritizing seasonal batches closest to their upcoming moving/fixed holiday (`priority_by_event_date: true`, `min_lead_days: 21`) while deprioritizing already-too-late events.
+- **Adobe Stock Gen-AI Rulebook (`adobe_stock_rules.py`):** Unified compliance guard across prompts (photo & video) and metadata (`max_keywords: 49`, accurate **Photos vs. Illustrations** content-type detection so illustration/design keywords like `illustration` and `3d render` are preserved for non-photo assets, targeted IP/government/fictional-character/newsworthy/AI-label stripping without over-stripping legitimate words like `gemini`), style rotation (max `3` iterations per subject), niche drilling, and adaptive upscale-ratio checks (`adaptive_scale: true`).
 - **Market Signals & Niche Filter (Zero Adobe Stock API Key Needed):** Evaluates niche demand vs. competition using free alternatives (**Pixabay API** → **Shutterstock API** → **Pexels API**, plus opt-in **Apify Adobe Stock Scraper**) with a persistent **Hard Quota & Rate-Limit Guard** (`.market_signal_quota.json`), **24-hour disk cache** (`.market_signal_cache.json`, 0 quota on cache hit), per-run query cap (`12`), and HTTP `429` / header auto-lockout. Works **as-is with zero keys** (0 HTTP calls).
-- **Adobe Review Outcomes Feedback Loop (`--import-review` / `--review-report`):** Automatically logs uploaded files as `pending` in `.review_outcomes.json`, imports portal review results (CSV or pasted text), and reports acceptance rate by asset type, batch/niche, style, and top refusal reasons.
+- **Adobe Review Outcomes Feedback Loop (`--import-review` / `--review-report`):** Automatically logs uploaded files as `pending` in `.review_outcomes.json`, imports portal review results (CSV or pasted text), reports acceptance rate by asset type, batch/niche, style, and top refusal reasons, and **feeds winning/weak styles & refusal insights back into Step 1 research**.
 - **Local OCR Text-in-Image Gate (`text_detector.py`):** Detects garbled or readable AI lettering (ignoring standalone years like `2027`) via Apple Vision (`pip install pyobjc-framework-Vision`) or Tesseract (`brew install tesseract`); gracefully skipped without rejecting if neither backend is installed.
 
 ---
@@ -228,7 +245,8 @@ paths:
   base_dir: "~/Desktop/microstock_generator"
 
 upscaling:
-  model: "ultramix-balanced-4x"
+  model: "high-fidelity-4x"
+  adaptive_scale: true               # 2-4 MP sources use 2x instead of 4x (less invented GAN texture)
   min_upscale_threshold_mp: 12.0     # Skip 4x Upscayl when raw >= 12 MP
   max_output_megapixels: 20.0        # Lanczos supersampling cap
   pre_upscale_sharpen: true          # Gentle USM on staging copy when Laplacian < 300
@@ -247,20 +265,29 @@ validation:
   max_blur_effect: 0.45              # Hard-reject blurry outputs when quant QC enabled
   max_noise_sigma: 12.0              # Hard-reject noisy outputs when quant QC enabled
   max_halo_score: 0.25               # Hard-reject cutout edge halo > 0.25
-  enable_quantitative_qc: true       # Laplacian>=100, WhiteBG std<10 / var<5, Halo<0.15, ICC
+  enable_quantitative_qc: true       # Border-adaptive Laplacian>=100, Dark-Overlay ROI, WhiteBG std<14 / var<5, Halo<0.15, ICC
+  quant_max_white_bg_std: 14.0       # Isolated white background max std dev (tolerates subtle studio shadows removed by BiRefNet)
   text_detection_enabled: true       # Local OCR gate (Apple Vision / Tesseract; skipped if neither)
   text_reject: true                  # Reject images with detected text/garbled lettering
+  watermark_check_enabled: true      # Detect bottom-right Gemini/Flow sparkle watermark on images & video
+  watermark_reject: true             # false = warning only
   enable_visual_clustering: true     # ORB feature clustering (max 3 variations/concept)
   max_variations_per_cluster: 3
   min_batch_concepts: 4
   enforce_batch_diversity: true
+
+free_tier:
+  defer_on_vision_outage: true       # Keep asset in raw/ when all Vision APIs are rate-limited (never export unchecked)
+  qa_detail_crops: 2                 # 100%-zoom detail crops added to the Vision QC inspection sheet
 
 metadata:
   gemini_text_model: "gemini-3.5-flash-lite"
   max_keywords: 49                   # Adobe Stock hard limit
 
 research:
-  design_assets_per_event: 5         # Overlay + Texture + Banner + Decor PNG + Icon per event (0 = off)
+  events_per_day: 2                  # 2 events x (2 Scene + 2 Isolated + 2 Video + 2 Design) = 16 prompts/day
+  prompts_per_type_per_event: 2
+  design_assets_per_event: 2         # 2 rotating Design Assets per event (aligned with 5 uploads/day)
 
 market_signals:
   enabled: true                      # Auto-skipped (0 HTTP calls) when no market API key is set
@@ -285,11 +312,16 @@ upload:
   staggered_enabled: true
   staggered_max_files_per_day: 5
   staggered_interval_hours: 24
+  priority_by_event_date: true       # Nearest reachable seasonal event uploads first
+  min_lead_days: 21                  # Events closer than 21 days move to the back
 
 video:
-  export_profile: "prores_hq"        # Apple ProRes 422 HQ .mov (default) or "h264_adobe" .mp4
+  export_profile: "h264_adobe"       # 20M HD / 45M 4K CBR .mp4 (default) or "prores_hq" .mov
+  remux_if_compliant: true           # Lossless copy for already-compliant H.264 sources (no re-encode)
   strip_audio: true                  # FFmpeg -an removes native Veo audio
   thumbnail_check_sec: 5.0           # Audits t=5.0s Adobe Stock preview frame
+  motion_qc_enabled: true            # Flags mid-clip morph jumps / flicker
+  max_variations_per_concept: 3      # Adobe: > 3 similar clips = spam
 ```
 
 ---

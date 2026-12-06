@@ -1,6 +1,5 @@
 import json
 import subprocess
-from pathlib import Path
 
 from src.pipeline import stock_director as sd
 
@@ -78,3 +77,25 @@ def test_discards_non_opus_answer_and_stops(tmp_path, monkeypatch):
     run = sd.run_director([f, f], claude_bin=__file__, log=lambda m: None)
     assert not run.ok and len(run.results) == 1
     assert not sd.director_output_path(f).exists()
+
+
+def test_accepts_video_flow_prompt_marker(tmp_path, monkeypatch):
+    video_sheet = """HEADER
+[V01] Flowing gold silk waves  [MOTION_BG]
+Batch Folder    : silk_waves/raw/
+Suggested File: silk_waves_01.mov  (<= 30 chars, .mov)
+PROMPT (COPY TO GOOGLE FLOW):
+Slow flowing gold silk waves on dark background
+AVOID / EXCLUDE : text, flicker
+----
+"""
+    f = tmp_path / "prompts_video_mov_x.txt"
+    f.write_text(video_sheet)
+    refined = video_sheet.replace("dark background", "deep charcoal studio background") + "DIRECTOR NOTE : cleaner contrast\n"
+    payload = {"subtype": "success", "is_error": False, "result": refined,
+               "modelUsage": {"claude-opus-5-5": {"outputTokens": 100}}}
+    monkeypatch.setattr(sd.subprocess, "run", _fake_run({"loggedIn": True, "authMethod": "claude.ai"}, payload))
+    run = sd.run_director([f], claude_bin=__file__, log=lambda m: None)
+    out = sd.director_output_path(f)
+    assert run.ok and out.exists() and not f.exists() and "deep charcoal" in out.read_text()
+

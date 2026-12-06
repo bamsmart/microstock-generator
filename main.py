@@ -550,7 +550,12 @@ def _log_staggered_upload_preview(config, log_fn):
     pending = uploader.discover_pending_files(config.base_dir, custom_output=config.output_dir)
     if not pending:
         return
-    sub_batches = split_into_staggered_batches(pending, max_per_day=config.staggered_max_files_per_day)
+    sub_batches = split_into_staggered_batches(
+        pending,
+        max_per_day=config.staggered_max_files_per_day,
+        priority_by_event_date=bool(getattr(config, "upload_priority_by_event_date", True)),
+        min_lead_days=int(getattr(config, "upload_min_lead_days", 21)),
+    )
     log_fn(
         f"🗓️  STAGGERED UPLOAD SCHEDULE ({len(pending)} pending -> {len(sub_batches)} day(s), "
         f"max {config.staggered_max_files_per_day}/day, {config.staggered_interval_hours}h interval):"

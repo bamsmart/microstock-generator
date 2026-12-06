@@ -264,6 +264,8 @@ def lint_video_prompt(prompt: str, video_category: str = "motion_bg") -> Tuple[s
         additions.append("smooth steady continuous motion with no abrupt cuts")
     if "no text" not in lower:
         additions.append("no text")
+    if "no number" not in lower and "no digit" not in lower:
+        additions.append("no numbers, no digits, no labels")
     if "no logo" not in lower:
         additions.append("no logos")
     if "no watermark" not in lower:

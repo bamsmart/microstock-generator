@@ -72,12 +72,23 @@ NEWSWORTHY_TERMS = {
 }
 
 # Tags Adobe calls inaccurate on AI files, plus tool/label words that are not image content
+# Ambiguous tool names (gemini = zodiac sign, flux = physics, prompt = punctual) are only banned
+# in their tool form; plain words stay valid subject keywords.
 GENAI_LABEL_TERMS = {
     "generative ai", "generativeai", "ai generated", "ai-generated", "ai art", "ai image",
-    "midjourney", "dall-e", "dalle", "stable diffusion", "firefly", "imagen", "gemini",
-    "nano banana", "flux", "veo", "sora", "prompt", "3d render", "render", "cgi", "neural network",
-    "digital art", "upscaled", "4k", "8k", "hd", "uhd", "high resolution", "high quality",
+    "midjourney", "dall-e", "dalle", "stable diffusion", "adobe firefly", "firefly ai", "imagen",
+    "google gemini", "gemini ai", "nano banana", "flux ai", "flux.1", "google veo", "veo 3", "openai sora",
+    "ai prompt", "text prompt", "neural network art", "upscaled", "4k", "8k", "hd", "uhd",
+    "high resolution", "high quality",
 }
+
+AMBIGUOUS_TOOL_WORDS = {"gemini", "firefly", "flux", "prompt", "veo", "sora"}
+
+# Accurate for Illustrations (3D clay, digital paintings) but "inaccurate tags" on a camera-plausible Photo
+PHOTO_ONLY_BANNED_TERMS = {"3d render", "render", "rendering", "cgi", "digital art", "3d illustration"}
+
+# Graphic asset formats that always go to Illustrations
+GRAPHIC_ASSET_TYPES = {"vector", "icon", "vector_icon", "pattern", "overlay", "texture_graphic"}
 
 # ---------------------------------------------------------------------------
 # Prompt wording that produces the over-processed "CGI" look reviewers refuse
@@ -259,6 +270,8 @@ def audit_metadata(
     """
     warnings: List[str] = []
     banned = GOVERNMENT_AGENCY_TERMS | FICTIONAL_CHARACTER_TERMS | NEWSWORTHY_TERMS | GENAI_LABEL_TERMS
+    if content_type == "photo":
+        banned = banned | PHOTO_ONLY_BANNED_TERMS
     try:
         from .compliance import FORBIDDEN_KEYWORDS, PROTECTED_LANDMARKS
         banned = banned | set(FORBIDDEN_KEYWORDS) | set(PROTECTED_LANDMARKS)
@@ -267,6 +280,8 @@ def audit_metadata(
     # "artificial intelligence" is a legit SUBJECT keyword for AI-concept images; only the
     # tool/label words are banned. Keep it allowed in metadata.
     banned.discard("artificial intelligence")
+    # Plain words with real subject meanings (zodiac, insect, physics, punctual) stay allowed in metadata
+    banned -= AMBIGUOUS_TOOL_WORDS
 
     t = re.sub(r"\s+", " ", (title or "").replace(",", " ")).strip()
     for term in sorted(banned, key=len, reverse=True):
@@ -306,7 +321,7 @@ def adobe_content_type(asset_type: str, prompt: str = "") -> str:
     """
     a = (asset_type or "").lower()
     low = _norm(prompt)
-    if a in {"vector", "icon", "pattern", "overlay", "texture_graphic"}:
+    if a in GRAPHIC_ASSET_TYPES:
         return "Illustrations"
     if re.search(r"3d clay|clay render|isometric|flat (?:vector|illustration)|cartoon|surreal|pattern|seamless tile|watercolor|line art", low):
         return "Illustrations"

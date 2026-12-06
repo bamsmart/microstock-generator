@@ -69,6 +69,7 @@ class PipelineConfig:
     pre_upscale_sharpen_laplacian_threshold: float = 300.0
     pre_upscale_sharpen_radius: float = 1.0
     pre_upscale_sharpen_amount: float = 0.5
+    adaptive_upscale_scale: bool = True     # 2-4 MP sources use 2x (not 4x GAN): less invented texture
     model_isolated: str = "high-fidelity-4x"
     model_scene: str = "high-fidelity-4x"
     model_fallback: str = "high-fidelity-4x"
@@ -109,7 +110,7 @@ class PipelineConfig:
     max_keyword_overlap_ratio: float = 0.65
     enable_quantitative_qc: bool = True
     quant_min_laplacian_var: float = 100.0
-    quant_max_white_bg_std: float = 10.0
+    quant_max_white_bg_std: float = 14.0
     quant_min_white_bg_mean: float = 235.0
     quant_max_white_bg_noise_var: float = 5.0
     quant_max_halo_intensity: float = 0.15
@@ -117,6 +118,8 @@ class PipelineConfig:
     text_detection_enabled: bool = True   # OCR text-in-image gate (Apple Vision / Tesseract, skipped if neither)
     text_reject: bool = True              # True = move to rejected_qa, False = warning only
     text_min_confidence: float = 0.5
+    watermark_check_enabled: bool = True  # Visible Gemini/Flow corner watermark gate (images + video frames)
+    watermark_reject: bool = True         # True = reject, False = warning only
     enable_visual_clustering: bool = True
     max_variations_per_cluster: int = 3
     orb_min_good_matches: int = 25
@@ -147,6 +150,8 @@ class PipelineConfig:
     free_tier_delay_sec: float = 4.5
     enable_ai_qa: bool = True
     enable_vision_metadata: bool = True
+    defer_on_vision_outage: bool = True   # All Vision providers failed/rate-limited -> keep asset in raw/ for next run
+    qa_detail_crops: int = 2              # Extra 100%-zoom crops sent with the Vision QC thumbnail (0 = off)
     embed_iptc_metadata: bool = True
     max_title_chars: int = 70
     min_keywords: int = 25
@@ -161,9 +166,9 @@ class PipelineConfig:
     research_horizon_min_days: int = 90
     research_horizon_max_days: int = 120
     research_history_days: int = 120
-    research_events_per_day: int = 5
-    research_prompts_per_type: int = 3
-    research_design_per_event: int = 5
+    research_events_per_day: int = 2
+    research_prompts_per_type: int = 2
+    research_design_per_event: int = 2
     research_event_cooldown_days: int = 45
     research_event_horizon_min_days: int = 45
     research_event_horizon_max_days: int = 150
@@ -202,6 +207,8 @@ class PipelineConfig:
     staggered_upload_enabled: bool = False
     staggered_max_files_per_day: int = 5
     staggered_interval_hours: int = 24
+    upload_priority_by_event_date: bool = True  # Seasonal batches closest to their event go first
+    upload_min_lead_days: int = 21              # Event batches closer than this are flagged as too late
 
     # Video Pipeline (Google Flow / Veo -> Adobe Stock 35% Royalty)
     ffmpeg_bin: Optional[Path] = None
@@ -230,6 +237,11 @@ class PipelineConfig:
     video_preset: str = "medium"
     video_conform_nonstandard_fps: bool = True
     video_thumbnail_check_sec: float = 5.0
+    video_remux_if_compliant: bool = True       # Compliant H.264 source -> lossless stream copy (-c:v copy -an)
+    video_motion_qc_enabled: bool = True        # Frame-to-frame morph/flicker check on sampled frames
+    video_motion_qc_samples: int = 12
+    video_motion_qc_max_spike_ratio: float = 4.0
+    video_max_variations_per_concept: int = 3
     default_video_prompt_count: int = 10
     video_horizon_min_days: int = 60
     video_horizon_max_days: int = 120
@@ -300,6 +312,7 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     )
     cfg.pre_upscale_sharpen_radius = float(upsc.get("pre_upscale_sharpen_radius", cfg.pre_upscale_sharpen_radius))
     cfg.pre_upscale_sharpen_amount = float(upsc.get("pre_upscale_sharpen_amount", cfg.pre_upscale_sharpen_amount))
+    cfg.adaptive_upscale_scale = bool(upsc.get("adaptive_scale", cfg.adaptive_upscale_scale))
     models = upsc.get("models", {})
     cfg.model_isolated = models.get("isolated", "high-fidelity-4x")
     cfg.model_scene = models.get("scene", cfg.model_scene)
@@ -352,6 +365,8 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.text_detection_enabled = bool(val.get("text_detection_enabled", cfg.text_detection_enabled))
     cfg.text_reject = bool(val.get("text_reject", cfg.text_reject))
     cfg.text_min_confidence = float(val.get("text_min_confidence", cfg.text_min_confidence))
+    cfg.watermark_check_enabled = bool(val.get("watermark_check_enabled", cfg.watermark_check_enabled))
+    cfg.watermark_reject = bool(val.get("watermark_reject", cfg.watermark_reject))
     cfg.enable_visual_clustering = bool(val.get("enable_visual_clustering", cfg.enable_visual_clustering))
     cfg.max_variations_per_cluster = int(val.get("max_variations_per_cluster", cfg.max_variations_per_cluster))
     cfg.orb_min_good_matches = int(val.get("orb_min_good_matches", cfg.orb_min_good_matches))
@@ -392,6 +407,8 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.free_tier_delay_sec = float(ft.get("min_delay_sec", cfg.free_tier_delay_sec))
     cfg.enable_ai_qa = bool(ft.get("enable_ai_qa", cfg.enable_ai_qa))
     cfg.enable_vision_metadata = bool(ft.get("enable_vision_metadata", cfg.enable_vision_metadata))
+    cfg.defer_on_vision_outage = bool(ft.get("defer_on_vision_outage", cfg.defer_on_vision_outage))
+    cfg.qa_detail_crops = max(0, int(ft.get("qa_detail_crops", cfg.qa_detail_crops)))
 
     res_cfg = data.get("research", {})
     if "prompts_dir" in res_cfg and res_cfg["prompts_dir"]:
@@ -447,6 +464,10 @@ def load_config(config_path: Path = None) -> PipelineConfig:
         sftp_cfg.get("staggered_max_files_per_day", cfg.staggered_max_files_per_day)
     )
     cfg.staggered_interval_hours = int(sftp_cfg.get("staggered_interval_hours", cfg.staggered_interval_hours))
+    cfg.upload_priority_by_event_date = bool(
+        sftp_cfg.get("priority_by_event_date", cfg.upload_priority_by_event_date)
+    )
+    cfg.upload_min_lead_days = int(sftp_cfg.get("min_lead_days", cfg.upload_min_lead_days))
 
     vid_cfg = data.get("video", {})
     if "ffmpeg_bin" in vid_cfg and vid_cfg["ffmpeg_bin"]:
@@ -476,6 +497,15 @@ def load_config(config_path: Path = None) -> PipelineConfig:
         vid_cfg.get("conform_nonstandard_fps", cfg.video_conform_nonstandard_fps)
     )
     cfg.video_thumbnail_check_sec = float(vid_cfg.get("thumbnail_check_sec", cfg.video_thumbnail_check_sec))
+    cfg.video_remux_if_compliant = bool(vid_cfg.get("remux_if_compliant", cfg.video_remux_if_compliant))
+    cfg.video_motion_qc_enabled = bool(vid_cfg.get("motion_qc_enabled", cfg.video_motion_qc_enabled))
+    cfg.video_motion_qc_samples = max(4, int(vid_cfg.get("motion_qc_samples", cfg.video_motion_qc_samples)))
+    cfg.video_motion_qc_max_spike_ratio = float(
+        vid_cfg.get("motion_qc_max_spike_ratio", cfg.video_motion_qc_max_spike_ratio)
+    )
+    cfg.video_max_variations_per_concept = int(
+        vid_cfg.get("max_variations_per_concept", cfg.video_max_variations_per_concept)
+    )
     cfg.default_video_prompt_count = int(vid_cfg.get("default_prompt_count", cfg.default_video_prompt_count))
     cfg.video_horizon_min_days = int(vid_cfg.get("horizon_min_days", cfg.video_horizon_min_days))
     cfg.video_horizon_max_days = int(vid_cfg.get("horizon_max_days", cfg.video_horizon_max_days))
