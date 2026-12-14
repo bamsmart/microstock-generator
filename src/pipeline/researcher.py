@@ -37,8 +37,10 @@ from .adobe_stock_rules import (
     DEMAND_PROMPT_LINE,
     HIGH_DEMAND_AI_CATEGORIES,
     NICHE_DRILL_PROMPT_LINE,
-    PAGE_ONE_TRENDS_DEC2026,
+    SATURATION_PROMPT_LINE,
+    assess_saturation,
     drill_niche,
+    page_one_avoid_line,
     pick_styles,
 )
 from .prompt_history import PromptHistory
@@ -193,13 +195,16 @@ QUALITY_TIP_3 = "    Zoom to 100-200% before saving; regenerate if textures look
 ADOBE_HIGH_DEMAND_TRENDS_LINE = (
     "ADOBE STOCK HIGH-DEMAND CREATIVE TRENDS (2026/2027) x WINNING ISOLATED PNG DNA: "
     "ROTATE styles across the set instead of forcing one look: "
-    "(1) 'Simple & Useful' — clean, instantly recognizable everyday or seasonal objects that designers drop straight into "
-    "cards, menus, posters and social posts (a plain red ornament, a pine sprig, a ripe fruit, a kraft gift box); "
+    "(1) 'Specific & Useful' — a clearly recognizable object designers can drop into cards, menus, posters and ads, "
+    "named with its exact material, origin or use (a Moroccan brass tea tray, an enamel camping mug, a rattan "
+    "ketupat case) — NOT the generic clichés every AI contributor uploads (plain ornament, pine sprig, single ripe "
+    "fruit, kraft gift box); "
     "(2) 'All the Feels' — rich tactile craftsmanship (grained leather, hammered brass, carved wood, glazed ceramic); "
     "(3) 'Local Flavor' — authentic cultural/regional heritage objects at studio standard; "
     "(4) '3D matte clay' — friendly bold-colored icon objects. "
     "Simple is NOT a defect: what matters is a clear silhouette, saturated medium-to-dark color with strong contrast against #FFFFFF, "
-    "and real buyer utility. Avoid only near-duplicates of the most common catalog shots."
+    "and real buyer utility. Adobe compares each file with its whole collection, so a generic object is refused as "
+    "'Similar content' even when it is new for you."
 )
 
 
@@ -241,6 +246,7 @@ def apply_style_rotation(
     kind: str,
     history: "PromptHistory",
     session_entries: Optional[List[Dict[str, Any]]] = None,
+    label: str = "Style",
 ) -> Tuple[Optional[str], str]:
     """
     Per-subject style rotation (Adobe 'Similar Content' guard): returns (prompt_with_style, style).
@@ -263,7 +269,7 @@ def apply_style_rotation(
     style = picks[0]
     if style.lower() in (prompt or "").lower():
         return prompt, style
-    return f"{(prompt or '').rstrip(' .')}. Style: {style}", style
+    return f"{(prompt or '').rstrip(' .')}. {label}: {style}", style
 
 
 def is_commercial_trend_signal(topic: str) -> bool:
@@ -532,10 +538,11 @@ class HighDemandResearcher:
                 f"{niche_drill_line(niche_focus)}"
                 f"{avoid_line}"
                 f"Generate exactly {n_scene} 'scene' prompts (3:2) and {n_isolated} 'isolated' prompts (1:1). "
-                "COHESIVE SET STRATEGY (FOR HIGHER MULTI-ASSET SALES & ZERO SIMILAR CONTENT): "
-                "Design the isolated PNGs as a cohesive set (shared palette and lighting) across COMPLETELY DIFFERENT physical objects, "
-                "mixing simple everyday items with a few crafted hero pieces, "
-                "so one designer can license multiple PNGs together without any two sharing the same silhouette or subject."
+                "DISTINCT SET STRATEGY (ZERO SIMILAR CONTENT): make every isolated PNG visibly different from the others: "
+                "a different physical object, a different dominant color palette, and a different camera viewpoint "
+                "(three-quarter, top-down, side profile, low hero angle). "
+                "Never share one palette or one lighting look across the set: Adobe groups look-alike uploads as 'Similar content'.\n"
+                f"{SATURATION_PROMPT_LINE}"
             )
 
             data, provider_used = self.llm.generate_json_text(
@@ -571,6 +578,11 @@ class HighDemandResearcher:
                         log_callback(f"   ⏭️  Skipped repeat prompt '{subject}' (already generated in last {history_retention_days} days)")
                         continue
 
+                    saturation = assess_saturation(subject)
+                    if saturation:
+                        log_callback(f"   ⏭️  Skipped '{subject}': {saturation[0]} (Adobe 'Similar content' risk)")
+                        continue
+
                     ext = ".png" if a_type == "isolated" else ".jpg"
                     folder_slug = str(item.get("folder_slug", "stock_batch")).strip().lower().replace(" ", "_")[:24]
                     raw_fn_slug = str(item.get("filename_slug", "")).strip() or f"{folder_slug}_{idx:02d}"
@@ -581,6 +593,14 @@ class HighDemandResearcher:
                         styled, used_style = apply_style_rotation(cleaned_prompt, subject, "photo", history, session_entries)
                         if styled is None:
                             log_callback(f"   ⏭️  Skipped '{subject}': already 3 styles/angles (Adobe similar-content limit)")
+                            continue
+                        cleaned_prompt = styled
+                    elif a_type == "isolated":
+                        styled, used_style = apply_style_rotation(
+                            cleaned_prompt, subject, "isolated_view", history, session_entries, label="Camera view"
+                        )
+                        if styled is None:
+                            log_callback(f"   ⏭️  Skipped '{subject}': already 3 camera views (Adobe similar-content limit)")
                             continue
                         cleaned_prompt = styled
                     candidate_entry = {
@@ -1242,7 +1262,7 @@ class HighDemandResearcher:
                 f"Target commercial buyer window (H-{horizon_days_min} to H-{horizon_days_max}): {window_label}\n"
                 f"Upcoming high-demand seasonal themes: {seasonal_summary}\n"
                 f"Today's rotating video verticals: {', '.join(rotating_niches)}\n"
-                f"Adobe Stock page-one video demand (gen-AI filter): {'; '.join(PAGE_ONE_TRENDS_DEC2026['video'])}\n"
+                f"{page_one_avoid_line(kinds=('video',))}\n"
                 f"Current public trend signals: {trend_summary}\n"
                 f"{video_market_brief}"
                 f"{niche_line}"
@@ -1697,8 +1717,7 @@ class HighDemandResearcher:
                     f"Target Buyers: {ev_buyer}\n"
                     f"Global Trend Signals ({', '.join(regions)}): {trend_summary}\n"
                     f"{event_market_brief}"
-                    f"Adobe Stock page-one demand (gen-AI): video = {'; '.join(PAGE_ONE_TRENDS_DEC2026['video'][:4])}; "
-                    f"illustration = {'; '.join(PAGE_ONE_TRENDS_DEC2026['illustration'])}\n"
+                    f"{page_one_avoid_line()}\n"
                     f"{NICHE_DRILL_PROMPT_LINE}\n"
                     f"{review_feedback_line}"
                     f"{vid_rule}\n"
@@ -1708,8 +1727,9 @@ class HighDemandResearcher:
                     f"(design_format in this order, cycling: {', '.join(design_formats_for_count(design_per_event))}) — "
                     f"ALL strictly tailored to '{ev_name}', "
                     "each with a distinct angle, object, or motion. "
-                    "For the isolated PNGs, build a COHESIVE SET across COMPLETELY DIFFERENT physical hero objects "
-                    "(shared palette and lighting, mixing simple everyday objects with crafted pieces, never repeating the same object silhouette)."
+                    "For the isolated PNGs, make each one visibly DISTINCT: a different physical object, a different dominant palette and "
+                    "a different camera viewpoint (never one shared palette or lighting look across the set, never the same silhouette).\n"
+                    f"{SATURATION_PROMPT_LINE}"
                 )
 
                 data, p_used = self.llm.generate_json_text(
@@ -1737,6 +1757,9 @@ class HighDemandResearcher:
                             if len(ev_scene) >= per_type_count:
                                 continue
                             if history.is_duplicate(subject, ev_name, raw_prompt, "scene", extra_pool=session_entries):
+                                continue
+                            if assess_saturation(subject):
+                                log_callback(f"   ⏭️  Skipped saturated scene '{subject}' (Adobe 'Similar content' risk)")
                                 continue
                             idx_n = len(ev_scene) + 1
                             raw_slug = str(item.get("filename_slug", "")).strip() or f"{ev_slug}_scn_{idx_n:02d}"
@@ -1774,6 +1797,9 @@ class HighDemandResearcher:
                                 continue
                             if history.is_duplicate(subject, ev_name, raw_prompt, "isolated", extra_pool=session_entries):
                                 continue
+                            if assess_saturation(subject):
+                                log_callback(f"   ⏭️  Skipped saturated isolated '{subject}' (Adobe 'Similar content' risk)")
+                                continue
                             idx_n = len(ev_isolated) + 1
                             raw_slug = str(item.get("filename_slug", "")).strip() or f"{ev_slug}_iso_{idx_n:02d}"
                             entry = {
@@ -1790,6 +1816,12 @@ class HighDemandResearcher:
                                 "prompt": _clean_prompt_forbidden(raw_prompt, asset_type="isolated"),
                                 "negative_prompt": NEGATIVE_PROMPT_ISOLATED,
                             }
+                            styled, iso_view = apply_style_rotation(
+                                entry["prompt"], subject, "isolated_view", history, session_entries, label="Camera view"
+                            )
+                            if styled is None:
+                                continue
+                            entry["prompt"] = styled
                             llm_issues = validate_single_prompt(entry)
                             if llm_issues:
                                 log_callback(
@@ -1797,7 +1829,7 @@ class HighDemandResearcher:
                                 )
                                 continue
                             ev_isolated.append(entry)
-                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "isolated"))
+                            session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "isolated", style=iso_view))
 
                         elif a_type == "design":
                             fmt = str(item.get("design_format", "")).strip().lower()

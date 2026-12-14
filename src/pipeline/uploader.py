@@ -645,7 +645,8 @@ class AdobeSFTPUploader:
                 "\n📋 NEXT (1-MINUTE HYBRID FINALIZATION ON ADOBE STOCK PORTAL):\n"
                 "  1. Open https://contributor.stock.adobe.com/ -> Uploaded Files (New)\n"
                 "  2. Upload 'adobe_stock_metadata.csv' from each batch's result/ folder (if ExifTool wasn't used)\n"
-                "  3. Select All -> Check 'Created using generative AI tools' + 'People and Property are fictional'\n"
+                "  3. Select All -> Check 'Created using generative AI tools'. Tick 'People and Property are fictional'\n"
+                "     only on files that show people or recognizable property (not on plain objects or textures)\n"
                 "     -> File type: Photos only for camera-plausible photoreal, otherwise Illustrations -> 'Submit for Review'"
             )
 

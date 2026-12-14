@@ -117,9 +117,12 @@ class LocalMetadataEngine:
             descriptor = "Motion Background" if any(w in theme_hint.lower() for w in ("bg", "background", "silk", "bokeh", "nexus", "loop", "wave")) else "Footage"
             existing_end = ("footage", "background", "overlay", "loop", "clip", "video", "b-roll", "scene")
         else:
-            descriptor = "Graphic" if asset_type == "isolated" else "Scene"
-            existing_end = ("illustration", "graphic", "photo", "background", "design", "clipart")
-        if len(" ".join(clean_words)) + len(descriptor) + 1 <= max_chars:
+            # "Graphic"/"Scene" on every title made titles near-identical across the portfolio
+            # (Adobe counts overused metadata as similar content), so only isolated files get a
+            # factual descriptor and scenes keep their own subject words.
+            descriptor = "Isolated" if asset_type == "isolated" else ""
+            existing_end = ("illustration", "graphic", "photo", "background", "design", "clipart", "isolated")
+        if descriptor and len(" ".join(clean_words)) + len(descriptor) + 1 <= max_chars:
             if clean_words[-1].lower() not in existing_end:
                 clean_words.append(descriptor)
 
@@ -149,11 +152,13 @@ class LocalMetadataEngine:
 
         # 3. Add asset type specific stock tags
         if asset_type == "isolated":
-            type_tags = ["isolated", "white background", "clipart", "sticker", "design element", "graphic", "illustration", "cut out", "print", "card", "decal", "png"]
+            # Only tags that are true for every isolated file: "clipart/sticker/decal/illustration"
+            # were wrong for photo cut-outs and made every file share the same keyword block.
+            type_tags = ["isolated", "white background", "cut out", "single object"]
         elif asset_type == "video":
             type_tags = ["motion background", "footage", "b-roll", "slow motion", "video", "seamless", "copy space", "commercial", "clean", "presentation", "editing", "loop"]
         else:
-            type_tags = ["photograph", "background", "wallpaper", "copy space", "commercial", "high resolution", "composition", "ambient", "texture"]
+            type_tags = ["commercial"]
 
         for tag in type_tags:
             if tag not in keywords:
@@ -163,9 +168,11 @@ class LocalMetadataEngine:
         if asset_type == "video":
             generic_fillers = ["corporate", "backdrop", "smooth", "modern", "minimalist", "ambient", "cinematic", "digital", "marketing", "template", "intro", "promo"]
         else:
-            generic_fillers = ["design", "art", "creative", "concept", "decorative", "modern", "template", "style", "beautiful", "visual", "backdrop", "element", "layout"]
+            # Non-video: pad only up to a small floor; vague fillers rank poorly and repeat on every file
+            generic_fillers = ["decoration", "object", "concept", "creative", "modern"]
+        filler_cap = max_count if asset_type == "video" else min(max_count, 22)
         for f in generic_fillers:
-            if len(keywords) >= max_count:
+            if len(keywords) >= filler_cap:
                 break
             if f not in keywords:
                 keywords.append(f)

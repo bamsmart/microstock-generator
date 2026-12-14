@@ -649,7 +649,8 @@ class PostProcessor:
         self,
         input_image_path: Path,
         output_image_path: Path,
-        log_callback=print
+        log_callback=print,
+        target_max_mp: Optional[float] = None,
     ) -> Tuple[bool, str]:
         """
         5-Stage Ultimate Isolated PNG Pipeline:
@@ -662,7 +663,8 @@ class PostProcessor:
         try:
             with Image.open(input_image_path) as raw_img_file:
                 raw_img = ImageOps.exif_transpose(raw_img_file)
-                target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
+                if target_max_mp is None:
+                    target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
                 raw_img, was_supersampled = downsample_to_target_mp(raw_img, target_max_mp)
                 if was_supersampled:
                     sw, sh = raw_img.size
@@ -779,7 +781,8 @@ class PostProcessor:
         self,
         input_image_path: Path,
         output_image_path: Path,
-        log_callback=print
+        log_callback=print,
+        target_max_mp: Optional[float] = None,
     ) -> Tuple[bool, str]:
         """
         Processes a full-scene asset into a compliant high-quality sRGB JPEG:
@@ -790,7 +793,8 @@ class PostProcessor:
         try:
             with Image.open(input_image_path) as raw_img_file:
                 raw_img = ImageOps.exif_transpose(raw_img_file)
-                target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
+                if target_max_mp is None:
+                    target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
                 raw_img, was_supersampled = downsample_to_target_mp(raw_img, target_max_mp)
                 if was_supersampled:
                     sw, sh = raw_img.size

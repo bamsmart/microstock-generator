@@ -5,6 +5,7 @@ Prevents corrupted input crashes and Adobe Stock "Similar Content" rejections.
 
 from datetime import datetime
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageOps
@@ -131,6 +132,58 @@ class PortfolioIndex:
                     best = (entry, round(overlap, 3))
         return best
 
+    @staticmethod
+    def _title_words(title: str) -> set:
+        stop = {"a", "an", "the", "of", "and", "on", "in", "with", "for", "to", "at", "isolated"}
+        return {w for w in re.findall(r"[a-z0-9]+", (title or "").lower()) if w not in stop and len(w) > 1}
+
+    def find_title_overlap(
+        self,
+        title: str,
+        threshold: float = 0.8,
+        exclude_filename: Optional[str] = None,
+    ) -> Optional[Tuple[Dict[str, Any], float]]:
+        """Near-identical titles across the portfolio read as overused metadata ('Similar content')."""
+        words = self._title_words(title)
+        if len(words) < 2:
+            return None
+        best: Optional[Tuple[Dict[str, Any], float]] = None
+        for entry in self.entries:
+            if exclude_filename and entry.get("filename") == exclude_filename:
+                continue
+            other = self._title_words(entry.get("title", ""))
+            if len(other) < 2:
+                continue
+            ratio = len(words & other) / float(len(words | other))
+            if ratio >= threshold and (best is None or ratio > best[1]):
+                best = (entry, round(ratio, 3))
+        return best
+
+    def find_top_keyword_overlap(
+        self,
+        keywords: List[str],
+        top_n: int = 10,
+        min_shared: int = 6,
+        exclude_filename: Optional[str] = None,
+    ) -> Optional[Tuple[Dict[str, Any], List[str]]]:
+        """
+        Adobe weighs the first 10 keywords most. Two files sharing most of their top 10 compete for the
+        same searches even when the full lists differ (the full-list Jaccard check misses this).
+        """
+        top = [k.strip().lower() for k in keywords[:top_n] if k and k.strip()]
+        top_set = set(top)
+        if len(top_set) < min_shared:
+            return None
+        best: Optional[Tuple[Dict[str, Any], List[str]]] = None
+        for entry in self.entries:
+            if exclude_filename and entry.get("filename") == exclude_filename:
+                continue
+            other = {k.strip().lower() for k in (entry.get("keywords") or [])[:top_n] if k and str(k).strip()}
+            shared = [k for k in top if k in other]
+            if len(shared) >= min_shared and (best is None or len(shared) > len(best[1])):
+                best = (entry, shared)
+        return best
+
     def record_asset(
         self,
         filename: str,
@@ -138,12 +191,14 @@ class PortfolioIndex:
         phash: str = "",
         keywords: Optional[List[str]] = None,
         clip_vec: Optional[List[float]] = None,
+        title: str = "",
     ):
         updated = {
             "filename": filename,
             "batch": batch,
             "phash": phash,
             "keywords": list(keywords or []),
+            "title": title,
             "clip_vec": list(clip_vec) if clip_vec is not None else None,
             "date": datetime.now().isoformat(timespec="seconds"),
         }
@@ -154,6 +209,8 @@ class PortfolioIndex:
                     updated["phash"] = entry["phash"]
                 if updated["clip_vec"] is None and entry.get("clip_vec") is not None:
                     updated["clip_vec"] = entry["clip_vec"]
+                if not updated["title"] and entry.get("title"):
+                    updated["title"] = entry["title"]
                 self.entries[i] = updated
                 return
         self.entries.append(updated)

@@ -57,7 +57,7 @@ flowchart TD
     B --> QG["[1b/5] Quantitative QC + OCR + Watermark Gate<br>Border-Adaptive Laplacian, Dark-Overlay ROI, WhiteBG std<14, Apple Vision OCR, Sparkle Check"]
     QG --> ORB["[1c/5] ORB Visual Clustering<br>Max 3 variations/concept + Min 4 concepts/batch"]
     ORB --> V["[2/5] Free-Tier 100%-Zoom Vision QC + 3-Tier SEO<br>Thumbnail + 2x 100% Detail Crops + Fail-Closed Deferral -> rejected_ai_qa/"]
-    V --> U["[3/5] Pre-Upscale USM (<300) + Adaptive Upscayl<br>2x for 2-4 MP, 4x if <2 MP, Skips >= 4 MP/12 MP"]
+    V --> U["[3/5] Pre-Upscale USM (<300) + Adaptive Upscayl<br>2x when 2x clears 4 MP, 4x only below ~1 MP, Skips >= 4 MP"]
     U --> PP["[4/5] Border-Connected White Matte (>244 -> #FFFFFF)<br>BiRefNet/PyMatting PNG (feather 0.5) or sRGB 95% JPEG | Lanczos <= 20 MP"]
     PP --> QA["[5/5] Hard-Reject IQA + Photos/Illustrations Audit + XMP/CSV<br>blur<=0.45, noise<=12, halo<=0.25, max 49 kw -> rejected_qa/"]
 

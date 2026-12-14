@@ -23,7 +23,13 @@ except ImportError:
 
 from .design_assets import is_fx_folder
 from .compliance import sanitize_filename
-from .adobe_stock_rules import adobe_content_type, audit_metadata, upscale_risk, video_upscale_risk
+from .adobe_stock_rules import (
+    adobe_content_type,
+    audit_metadata,
+    upscale_risk,
+    upscaled_output_target_mp,
+    video_upscale_risk,
+)
 from .config import PipelineConfig, load_config
 from .dedup import (
     PortfolioIndex,
@@ -1082,11 +1088,17 @@ class PipelineCoordinator:
         skip_above_mp = float(getattr(self.config, "skip_upscale_if_above_mp", 12.0))
         imgs_needing_upscale: List[Path] = []
         upscale_scale_by_stem: Dict[str, int] = {}
+        raw_mp_by_stem: Dict[str, float] = {}
 
         for img in qa_passed_images:
             if not img.exists():
                 self.log(f"  ⏭️  Skipping missing raw asset before upscale: {img.name}")
                 continue
+            try:
+                with Image.open(img) as _im_mp:
+                    raw_mp_by_stem[img.stem] = (_im_mp.size[0] * _im_mp.size[1]) / 1_000_000.0
+            except Exception:
+                pass
             existing_up = None
             for cand in (upscaled_folder / f"{img.stem}.png", upscaled_folder / img.name):
                 if cand.is_file() and cand.stat().st_size > 0:
@@ -1111,11 +1123,13 @@ class PipelineCoordinator:
             else:
                 if raw_mp > 0:
                     _sc = int(getattr(self.config, "upscale_scale", 4) or 4)
-                    # 2-4 MP sources only need 2x to clear 4 MP: a 4x GAN pass invents texture reviewers refuse
+                    # Use 2x whenever 2x already clears Adobe's 4 MP floor (a 1024x1024 source gives 4.19 MP):
+                    # a 4x GAN pass invents texture that reviewers refuse as "Quality issues" at 100% zoom.
+                    _min_mp = float(getattr(self.config, "min_megapixels", 4.0))
                     if (
                         getattr(self.config, "adaptive_upscale_scale", True)
                         and _sc > 2
-                        and raw_mp >= 2.0
+                        and raw_mp * 4.0 >= _min_mp + 0.1
                     ):
                         _sc = 2
                     upscale_scale_by_stem[img.stem] = _sc
@@ -1297,13 +1311,25 @@ class PipelineCoordinator:
                 collision_idx += 1
             claimed_filenames.add(target_out.name)
 
+            # Keep GAN-upscaled files close to the 4 MP floor instead of 9 MP: a bigger file only
+            # magnifies invented texture at 100% zoom (Adobe "Quality issues"). Native >= 4 MP keeps the target.
+            _out_mp = upscaled_output_target_mp(
+                raw_mp_by_stem.get(orig_stem, 0.0),
+                asset_type=img_type,
+                target_max_mp=float(getattr(self.config, "target_max_megapixels", 9.0)),
+                min_mp=float(getattr(self.config, "min_megapixels", 4.0)),
+            )
             try:
                 if img_type == "isolated":
-                    ok, err = self.postprocessor.process_isolated_png(up_file, target_out, log_callback=self.log)
+                    ok, err = self.postprocessor.process_isolated_png(
+                        up_file, target_out, log_callback=self.log, target_max_mp=_out_mp
+                    )
                     if ok and self.config.bg_output_dir and target_out.exists():
                         shutil.copy2(target_out, self.config.bg_output_dir / target_out.name)
                 else:
-                    ok, err = self.postprocessor.process_scene_jpeg(up_file, target_out, log_callback=self.log)
+                    ok, err = self.postprocessor.process_scene_jpeg(
+                        up_file, target_out, log_callback=self.log, target_max_mp=_out_mp
+                    )
             except FileNotFoundError:
                 self.log(f"  ⏭️  Skipping missing upscaled file during post-processing: {up_file.name}")
                 continue
@@ -1386,6 +1412,41 @@ class PipelineCoordinator:
                             f"High keyword overlap ({int(ratio * 100)}%) with '{prev_entry.get('batch')}/{prev_entry.get('filename')}' — diversify SEO keywords."
                         )
 
+                # Top-10 keyword overlap (the slots Adobe weighs most): push unique tags up
+                top_match = portfolio_index.find_top_keyword_overlap(
+                    keywords,
+                    top_n=10,
+                    min_shared=int(getattr(self.config, "max_shared_top_keywords", 6)),
+                    exclude_filename=final_path.name,
+                )
+                if top_match is not None:
+                    prev_entry, shared = top_match
+                    shared_set = set(shared)
+                    head = keywords[:3]
+                    uniques = [k for k in keywords[3:] if k.strip().lower() not in shared_set]
+                    rest = [k for k in keywords[3:] if k.strip().lower() in shared_set]
+                    if len(uniques) >= 3:
+                        keywords = (head + uniques + rest)[: self.config.max_keywords]
+                        self.log(
+                            f"     🔀 Top-10 keywords shared {len(shared)} tags with '{prev_entry.get('filename')}' -> unique tags moved up."
+                        )
+                    else:
+                        val_res["warnings"].append(
+                            f"Top-10 keywords share {len(shared)} tags with '{prev_entry.get('batch')}/{prev_entry.get('filename')}' — add subject-specific keywords."
+                        )
+
+                title_match = portfolio_index.find_title_overlap(
+                    title,
+                    threshold=float(getattr(self.config, "max_title_overlap_ratio", 0.8)),
+                    exclude_filename=final_path.name,
+                )
+                if title_match is not None:
+                    prev_entry, t_ratio = title_match
+                    val_res["warnings"].append(
+                        f"Title nearly identical ({int(t_ratio * 100)}%) to '{prev_entry.get('batch')}/{prev_entry.get('filename')}' "
+                        f"(\"{prev_entry.get('title', '')}\") — rewrite it with this file's own subject (Adobe flags overused titles as similar content)."
+                    )
+
                 if embed_enabled and title and final_path.exists():
                     embedded, method = MetadataEngine.embed_metadata(
                         final_path, title=title, keywords=keywords, log_callback=self.log
@@ -1452,6 +1513,7 @@ class PipelineCoordinator:
                     phash=raw_phashes.get(orig_stem, ""),
                     keywords=keywords,
                     clip_vec=clip_vec,
+                    title=title,
                 )
 
                 if self.config.export_csv:

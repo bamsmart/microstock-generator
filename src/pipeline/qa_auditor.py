@@ -292,7 +292,9 @@ class VisionQAAuditor:
         if asset_type == "isolated":
             clean_kw = [k for k in clean_kw if k not in ("white background", "pure white background", "on white background")]
             if "transparent cutout" not in clean_kw and len(clean_kw) < self.config.max_keywords:
-                clean_kw.insert(min(5, len(clean_kw)), "transparent cutout")
+                # Appended, not forced into the top 10: the same tag in every file's top slots made
+                # isolated metadata look alike across the portfolio.
+                clean_kw.append("transparent cutout")
         # Strip weak generic filler words so top Adobe Stock keyword slots stay razor-specific
         specific_kw = [k for k in clean_kw if k not in GENERIC_FILLER_KEYWORDS]
         if len(specific_kw) >= 15:
