@@ -50,6 +50,33 @@ GENERIC_FILLER_KEYWORDS = {
 }
 
 
+# Connector words that must never end a title
+TITLE_TRAILING_STOPWORDS = {
+    "a", "an", "the", "and", "or", "of", "on", "in", "with", "for", "to", "at", "by",
+    "from", "over", "under", "into", "onto", "as", "near", "behind", "against",
+}
+
+
+def smart_truncate_title(text: str, max_chars: int = 70) -> str:
+    """
+    Shorten a title to <= max_chars at a word boundary (never mid-word) and drop
+    dangling connector words at the end, e.g. 'nodes and wave lines on dark backgroun' ->
+    'nodes and wave lines'.
+    """
+    t = re.sub(r"\s+", " ", (text or "")).strip(" ,.-:;")
+    if len(t) > max_chars:
+        cut = t[: max_chars + 1]
+        t = cut.rsplit(" ", 1)[0] if " " in cut[:max_chars] else t[:max_chars]
+        # The noun after a trailing "on dark" was cut away: drop the whole incomplete phrase
+        head = t.rsplit(" ", 2)
+        if len(head) == 3 and head[1].lower() in TITLE_TRAILING_STOPWORDS:
+            t = head[0]
+    words = t.split(" ")
+    while len(words) > 1 and words[-1].lower() in TITLE_TRAILING_STOPWORDS:
+        words.pop()
+    return " ".join(words).strip(" ,.-:;")
+
+
 def sanitize_filename(base_name: str, ext: str = ".png", max_len: int = 30) -> str:
     """
     Sanitize filename to be strictly <= max_len characters (including extension).
@@ -104,8 +131,8 @@ def lint_title(title: str, max_chars: int = 70) -> Tuple[str, List[str]]:
             warnings.append(f"Removed prohibited term '{forbidden}' from title.")
 
     if len(cleaned) > max_chars:
-        cleaned = cleaned[:max_chars].rstrip()
-        warnings.append(f"Title truncated to {max_chars} chars.")
+        cleaned = smart_truncate_title(cleaned, max_chars)
+        warnings.append(f"Title shortened to {max_chars} chars at a word boundary.")
 
     return cleaned, warnings
 

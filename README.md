@@ -57,7 +57,7 @@ flowchart TD
     B --> QG["[1b/5] Quantitative QC + OCR + Watermark Gate<br>Border-Adaptive Laplacian, Dark-Overlay ROI, WhiteBG std<14, Apple Vision OCR, Sparkle Check"]
     QG --> ORB["[1c/5] ORB Visual Clustering<br>Max 3 variations/concept + Min 4 concepts/batch"]
     ORB --> V["[2/5] Free-Tier 100%-Zoom Vision QC + 3-Tier SEO<br>Thumbnail + 2x 100% Detail Crops + Fail-Closed Deferral -> rejected_ai_qa/"]
-    V --> U["[3/5] Pre-Upscale USM (<300) + Adaptive Upscayl<br>2x for 2-4 MP, 4x if <2 MP, Skips >= 4 MP/12 MP"]
+    V --> U["[3/5] Pre-Upscale USM (<300) + Adaptive Upscayl<br>2x when 2x clears 4 MP, 4x only below ~1 MP, Skips >= 4 MP"]
     U --> PP["[4/5] Border-Connected White Matte (>244 -> #FFFFFF)<br>BiRefNet/PyMatting PNG (feather 0.5) or sRGB 95% JPEG | Lanczos <= 20 MP"]
     PP --> QA["[5/5] Hard-Reject IQA + Photos/Illustrations Audit + XMP/CSV<br>blur<=0.45, noise<=12, halo<=0.25, max 49 kw -> rejected_qa/"]
 
@@ -88,6 +88,8 @@ flowchart TD
 - **Adobe Stock Gen-AI Rulebook (`adobe_stock_rules.py`):** Unified compliance guard across prompts (photo & video) and metadata (`max_keywords: 49`, accurate **Photos vs. Illustrations** content-type detection so illustration/design keywords like `illustration` and `3d render` are preserved for non-photo assets, targeted IP/government/fictional-character/newsworthy/AI-label stripping without over-stripping legitimate words like `gemini`), style rotation (max `3` iterations per subject), niche drilling, and adaptive upscale-ratio checks (`adaptive_scale: true`).
 - **Market Signals & Niche Filter (Zero Adobe Stock API Key Needed):** Evaluates niche demand vs. competition using free alternatives (**Pixabay API** → **Shutterstock API** → **Pexels API**, plus opt-in **Apify Adobe Stock Scraper**) with a persistent **Hard Quota & Rate-Limit Guard** (`.market_signal_quota.json`), **24-hour disk cache** (`.market_signal_cache.json`, 0 quota on cache hit), per-run query cap (`12`), and HTTP `429` / header auto-lockout. Works **as-is with zero keys** (0 HTTP calls).
 - **Adobe Review Outcomes Feedback Loop (`--import-review` / `--review-report`):** Automatically logs uploaded files as `pending` in `.review_outcomes.json`, imports portal review results (CSV or pasted text), reports acceptance rate by asset type, batch/niche, style, and top refusal reasons, and **feeds winning/weak styles & refusal insights back into Step 1 research**.
+- **Sales Feedback Loop (`sales.py`, `--import-sales` / `--import-adobe-counts`):** Computes revenue per asset by event, type and style; writes `keyword_performance.json` (keywords that sell move up, keywords that never sold move down; nothing is added); and scores events as `0.4 catalog + 0.3 RPA + 0.2 opportunity + 0.1 acceptance` over whatever data exists. Daily rotation is a weighted draw on that score, and the strongest event of the day gets one extra prompt per type from the weakest. Each import replaces a file's earlier totals, so use all-time figures.
+- **Similar-Content Guards:** With `open-clip-torch` installed, Step 1 skips subjects that mean the same as earlier prompts, and Step 2 moves cross-batch lookalikes and anything past 3 files per concept per 30 days to `rejected_similar/`. Staggered uploads send at most 2 files per event and one file per concept per day.
 - **Local OCR Text-in-Image Gate (`text_detector.py`):** Detects garbled or readable AI lettering (ignoring standalone years like `2027`) via Apple Vision (`pip install pyobjc-framework-Vision`) or Tesseract (`brew install tesseract`); gracefully skipped without rejecting if neither backend is installed.
 
 ---
@@ -216,6 +218,8 @@ Run reports are stored in `logs/run_<mode>_YYYY-MM-DD_HHMMSS.txt` with secrets a
 ./run.sh --import-review results.txt            # Import CSV or '<filename> <accepted|refused> [reason]'
 ./run.sh --import-review refused.txt --review-status refused # Import pasted Refused page
 ./run.sh --review-report --days 14              # Acceptance rate by type, niche, style & refusal reasons
+./run.sh --import-sales sales.csv               # All-time downloads/earnings per file -> RPA report, event scores, keyword order
+./run.sh --import-adobe-counts counts.txt       # 'keyword, results, gen-AI results' noted by hand -> event scores
 
 # Cleanup
 ./run.sh --reset --dry-run                      # Preview cleanable outputs (preserves raw/)

@@ -186,17 +186,23 @@ class VisionQAAuditor:
             "  - Focus & Artifacts: Soft focus, blurry silhouette edges, waxy/plastic over-smoothing, melting objects, or broken perspective.\n"
             "  - Isolated Cutout Integrity (CRITICAL if ISOLATED): Messy cast/drop shadows, translucent/fuzzy edges, color halos/fringing, cropped edges touching the frame border, or interior pixel gaps.\n"
             "  - Legal / Anatomy / Text: Extra fingers, distorted faces, garbled pseudo-text, logos, or watermarks.\n"
+            "  - Exposure Balance: Underexposed muddy midtones, large clipped black or white areas without detail "
+            "(dark #000000 VFX overlays and isolated white cutouts are intentional and OK).\n"
+            "  - Commercial Appeal: Reject generic, cliche or purposeless compositions a designer would not license "
+            "(Adobe 'low commercial appeal'): no clear subject, awkward crop, cluttered frame, or no usable copy space for scenes.\n"
             "  - Quantitative Pre-Checks: Factor in any supplied quantitative measurement warnings (reject if multiple warnings or borderline softness/dirty background are visible).\n"
             "Set 'passed': false if any clear technical, cutout, or commercial defect exists (score < 0.78).\n\n"
             "TASK 2 — ULTRA-SPECIFIC ADOBE STOCK SEO METADATA (describe ONLY what is visually present):\n"
-            "  1. 'title' (max 70 chars, plain English phrase, NO commas, NO brand names, NO AI buzzwords):\n"
+            "  1. 'title' (max 65 chars, complete words only, plain English phrase, NO commas, NO brand names, NO AI buzzwords):\n"
+            "     Put the most-searched subject phrase FIRST; every content word in the title must also appear in keywords #1-#10.\n"
             "     Use the high-converting Adobe Stock formula:\n"
             "     [Specific Style/Material] + [Exact Main Subject] + [Key Visual Detail/Color] + [Setting/Copy Space or Isolated]\n"
             "     CRITICAL FOR ISOLATED PNG: Final file is a TRANSPARENT RGBA PNG — NEVER write 'on white background' or 'white background' in the title.\n"
             "     BAD (too generic): 'Modern office desk scene' or 'Blue object isolated on white background'\n"
             "     GOOD (scene): 'Sunlit oak desk with matte ceramic coffee mug and linen notebook'\n"
             "     GOOD (isolated): 'Ornate navy and antique gold Venetian masquerade mask isolated'\n\n"
-            "  2. 'keywords' (array of 35-45 hyper-specific lowercase English keywords, STRICTLY ORDERED by search weight):\n"
+            "  2. 'keywords' (array of 25-35 lowercase English keywords, ALL truly relevant, STRICTLY ORDERED by search weight; "
+            "fewer accurate keywords rank better than padding — irrelevant tags count as keyword spam):\n"
             "     - Slots #1 to #10 (CRITICAL — highest Adobe Stock algorithm weight):\n"
             "       Exact literal subject nouns, primary object, exact material/craftsmanship, seasonal/event context (if relevant), and 'isolated' / 'transparent cutout' (for PNGs).\n"
             "       NEVER put vague words or 'white background' in slots #1-#10 of a transparent PNG.\n"
@@ -204,8 +210,9 @@ class VisionQAAuditor:
             "       Exact colors (e.g. 'espresso brown', 'midnight navy', 'antique gold'), materials/textures\n"
             "       (e.g. 'embossed leather', 'brushed brass', 'carved walnut', 'travertine'), lighting ('studio lighting',\n"
             "       'morning sunlight'), and framing ('isolated', 'cutout', 'overhead', 'copy space').\n"
-            "     - Slots #26 to #45 (Buyer Intent & Commercial Use Cases):\n"
-            "       Specific industries & design uses (e.g. 'book cover', 'poster design', 'luxury branding', 'invitation',\n"
+            "     - Slots #26 to #35 (Buyer Intent, Concepts & Commercial Use Cases):\n"
+            "       Concepts the image communicates (e.g. 'growth', 'wellness', 'sustainability', 'celebration', 'trust') and\n"
+            "       specific design uses (e.g. 'book cover', 'poster design', 'luxury branding', 'invitation',\n"
             "       'packaging', 'hero banner', 'e-commerce', 'editorial', 'event graphic', 'greeting card').\n"
             "     - STRICTLY FORBIDDEN generic filler words: 'beautiful', 'nice', 'amazing', 'creative', 'artistic',\n"
             "       'visual', 'element', 'object', 'item', 'image', 'picture', 'high quality', 'high resolution',\n"
@@ -248,6 +255,7 @@ class VisionQAAuditor:
             user_prompt=user_prompt,
             mime_type="image/jpeg",
             log_callback=log_callback,
+            gemini_model=self.config.gemini_qc_model,
         )
 
         out_ext = ".png" if asset_type == "isolated" else ".jpg"
@@ -292,7 +300,9 @@ class VisionQAAuditor:
         if asset_type == "isolated":
             clean_kw = [k for k in clean_kw if k not in ("white background", "pure white background", "on white background")]
             if "transparent cutout" not in clean_kw and len(clean_kw) < self.config.max_keywords:
-                clean_kw.insert(min(5, len(clean_kw)), "transparent cutout")
+                # Appended, not forced into the top 10: the same tag in every file's top slots made
+                # isolated metadata look alike across the portfolio.
+                clean_kw.append("transparent cutout")
         # Strip weak generic filler words so top Adobe Stock keyword slots stay razor-specific
         specific_kw = [k for k in clean_kw if k not in GENERIC_FILLER_KEYWORDS]
         if len(specific_kw) >= 15:
@@ -302,11 +312,15 @@ class VisionQAAuditor:
                 clean_title or theme_hint, asset_type=asset_type, max_count=self.config.max_keywords
             )
             banned_iso = {"white background", "pure white background", "on white background"} if asset_type == "isolated" else set()
+            # Only pad with keywords that share a word with the title or Step-1 context:
+            # unrelated filler tags are treated as keyword spam and lower Adobe search ranking.
+            relevant_words = set(re.findall(r"[a-z]{3,}", f"{clean_title} {theme_hint} {' '.join(clean_kw[:10])}".lower()))
             for k in fallback_kw:
                 if (
                     k not in clean_kw
                     and k not in GENERIC_FILLER_KEYWORDS
                     and k not in banned_iso
+                    and set(re.findall(r"[a-z]{3,}", k.lower())) & relevant_words
                     and len(clean_kw) < self.config.max_keywords
                 ):
                     clean_kw.append(k)
@@ -430,14 +444,14 @@ class VisionQAAuditor:
             "  - VFX Overlays: If on black background, verify clean pure black background with zero gray patches.\n"
             "Set 'passed': false if any clear visual defect, morphing, garbled text, or visible watermark exists (score < 0.72).\n\n"
             "TASK 2 — 3-TIER ADOBE STOCK VIDEO SEO METADATA (35% Royalty Market):\n"
-            "  1. 'title' (max 70 chars, plain English phrase, NO commas, NO brands, NO '4k'/'hd'/'ai'):\n"
+            "  1. 'title' (max 65 chars, complete words only, plain English phrase, NO commas, NO brands, NO '4k'/'hd'/'ai'):\n"
             "     Formula: [Motion/Camera] + [Exact Subject & Color/Material] + [Action/Mood] + [Use/Background]\n"
             "     GOOD: 'Slow flowing navy blue silk waves corporate motion background'\n"
             "     GOOD: 'Golden sparks rising on solid black background slow motion overlay'\n"
-            "  2. 'keywords' (array of 35-45 lowercase English keywords, strictly ordered by search weight):\n"
+            "  2. 'keywords' (array of 25-35 lowercase English keywords, all truly relevant, strictly ordered by search weight):\n"
             "     - #1-#10: Exact subject, motion verb, format ('motion background', 'overlay', 'slow motion', 'aerial', 'podium').\n"
             "     - #11-#25: Colors, materials, lighting, camera move, orientation ('vertical', 'copy space', 'black background').\n"
-            "     - #26-#45: Buyer intent ('corporate', 'presentation', 'screen blend', 'premiere', 'reels', 'e-commerce').\n"
+            "     - #26-#35: Buyer intent ('corporate', 'presentation', 'screen blend', 'premiere', 'reels', 'e-commerce').\n"
             "     - NEVER include '4k', '8k', 'hd', 'ai generated', 'generative ai', 'veo', 'photorealistic', 'high quality'.\n"
             f"  3. 'category_id': Exact integer 1-21 from Adobe Stock taxonomy: {categories_ref}.\n"
             "  4. 'filename_slug': Specific descriptive snake_case slug (max 22 chars, ASCII only).\n\n"
@@ -458,6 +472,7 @@ class VisionQAAuditor:
             user_prompt=user_prompt,
             mime_type="image/jpeg",
             log_callback=log_callback,
+            gemini_model=self.config.gemini_qc_model,
         )
 
         if not data:

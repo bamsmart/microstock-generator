@@ -59,9 +59,12 @@ segmentation:
   tight_crop: true
   tight_crop_margin_pct: 0.03
   auto_reupscale_if_under_4mp: true
+  max_post_crop_enlarge: 1.25         # Max linear enlargement when the canvas is under 4 MP (more = soft edges/halo)
 
 validation:
   min_megapixels: 4.0
+  min_source_mp: 2.0                 # Raw photo/scene below this goes to rejected_ai_qa/ (re-download at 2K/4K); 0 = off
+  source_mp_reject: true             # false = warning only
   max_megapixels: 100.0
   max_file_size_mb: 45.0
   max_filename_chars: 30
@@ -101,9 +104,13 @@ semantic_audit:
   pretrained: "laion2b_s34b_b79k"
   semantic_dup_threshold: 0.92
   min_keyword_relevance: 0.16
+  prompt_dup_threshold: 0.90         # Step 1: new prompt subject vs. prompt history (text cosine)
+  concept_threshold: 0.85            # Step 2: image cosine that counts as the same concept
+  max_assets_per_concept: 3          # Per 30 days, across batches
 
 metadata:
   gemini_text_model: "gemini-3.5-flash-lite"
+  gemini_qc_model: "gemini-3.5-flash"  # Vision QC + SEO call (non-lite); falls back to gemini_text_model on quota limits
   max_title_chars: 70
   min_keywords: 25
   max_keywords: 49
@@ -162,6 +169,7 @@ upload:
   staggered_enabled: true
   staggered_max_files_per_day: 5
   staggered_interval_hours: 24
+  max_per_event_per_day: 2           # Same event per day (0 = off); same-concept files never share a day
   priority_by_event_date: true       # Seasonal batches nearest their event (but still reachable) upload first
   min_lead_days: 21                  # Event batches closer than this go last (too late for this season)
 

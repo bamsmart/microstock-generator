@@ -60,9 +60,12 @@ segmentation:
   tight_crop: true                    # Crop empty space around isolated subject
   tight_crop_margin_pct: 0.03         # 3% breathing margin around subject
   auto_reupscale_if_under_4mp: true   # Guard if tight crop shrinks image below 4 MP
+  max_post_crop_enlarge: 1.25         # Max linear enlargement when the canvas is under 4 MP (more = soft edges/halo)
 
 validation:
   min_megapixels: 4.0                # Adobe Stock strict minimum
+  min_source_mp: 2.0                 # Raw photo/scene below this goes to rejected_ai_qa/ (re-download at 2K/4K); 0 = off
+  source_mp_reject: true             # false = warning only
   max_megapixels: 100.0              # Adobe Stock strict maximum
   max_file_size_mb: 45.0             # Adobe Stock upload file limit
   max_filename_chars: 30             # Max filename length for CSV upload (including .jpg/.png)
@@ -102,9 +105,13 @@ semantic_audit:
   pretrained: "laion2b_s34b_b79k"
   semantic_dup_threshold: 0.92       # Cosine similarity warning/guard for cross-angle duplicates
   min_keyword_relevance: 0.16        # Minimum CLIP score for top-10 Adobe Stock keywords
+  prompt_dup_threshold: 0.90         # Step 1: new prompt subject vs. prompt history (text cosine)
+  concept_threshold: 0.85            # Step 2: image cosine that counts as the same concept
+  max_assets_per_concept: 3          # Per 30 days, across batches
 
 metadata:
   gemini_text_model: "gemini-3.5-flash-lite"
+  gemini_qc_model: "gemini-3.5-flash"  # Vision QC + SEO call (non-lite); falls back to gemini_text_model on quota limits
   max_title_chars: 70                # Adobe Stock max title characters
   min_keywords: 25
   max_keywords: 49                   # Adobe Stock max keywords (49, not 50)
@@ -163,6 +170,7 @@ upload:
   staggered_enabled: true            # Split SFTP uploads into daily sub-batches (anti-Similar Content)
   staggered_max_files_per_day: 5
   staggered_interval_hours: 24
+  max_per_event_per_day: 2           # Same event per day (0 = off); same-concept files never share a day
   priority_by_event_date: true       # Seasonal batches nearest their event (but still reachable) upload first
   min_lead_days: 21                  # Event batches closer than this go last (too late for this season)
 

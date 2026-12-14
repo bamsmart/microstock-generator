@@ -9,10 +9,11 @@ Solves daily prompt repetition by:
 """
 
 import json
+import random
 import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 GLOBAL_TREND_REGIONS: List[str] = ["US", "GB", "DE", "JP", "AU", "SG", "CA", "FR", "ID", "IN"]
 
@@ -1479,6 +1480,19 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
 ]
 
 
+# Strong events may return sooner (prompt history forces new subjects); weak ones rest longer
+STRONG_EVENT_SCORE, STRONG_EVENT_COOLDOWN_DAYS = 90, 21
+WEAK_EVENT_SCORE, WEAK_EVENT_COOLDOWN_DAYS = 65, 60
+
+
+def _weighted_order(specs: List[Dict[str, Any]], score_fn: Callable[[Dict[str, Any]], float], ref: date) -> List[Dict[str, Any]]:
+    """Daily weighted shuffle (same result all day): higher scores come first more often, every event gets a turn."""
+    rng = random.Random(ref.toordinal())
+    # Scores cluster around 80, so weight the distance above 60: 95 is drawn 1.75x as often as 80
+    keyed = [(rng.random() ** (1.0 / max(1.0, score_fn(s) - 60.0)), i) for i, s in enumerate(specs)]
+    return [specs[i] for _, i in sorted(keyed, reverse=True)]
+
+
 class EventHistory:
     """Tracks recently used Global Events in `event_history.json` so daily runs never repeat."""
 
@@ -1499,7 +1513,7 @@ class EventHistory:
         return []
 
     def _prune(self):
-        cutoff = datetime.now() - timedelta(days=self.cooldown_days)
+        cutoff = datetime.now() - timedelta(days=max(self.cooldown_days, WEAK_EVENT_COOLDOWN_DAYS))
         kept: List[Dict[str, str]] = []
         for e in self.entries:
             try:
@@ -1511,6 +1525,15 @@ class EventHistory:
 
     def recent_event_ids(self) -> List[str]:
         return [str(e.get("event_id", "")) for e in self.entries if e.get("event_id")]
+
+    def in_cooldown(self, event_id: str, score: float) -> bool:
+        days = self.cooldown_days
+        if score >= STRONG_EVENT_SCORE:
+            days = min(days, STRONG_EVENT_COOLDOWN_DAYS)
+        elif score < WEAK_EVENT_SCORE:
+            days = max(days, WEAK_EVENT_COOLDOWN_DAYS)
+        cutoff = datetime.now() - timedelta(days=days)
+        return any(e.get("event_id") == event_id and datetime.fromisoformat(e["date"]) >= cutoff for e in self.entries)
 
     def record(self, event_id: str, event_name: str, when: Optional[datetime] = None):
         ts = (when or datetime.now()).isoformat(timespec="seconds")
@@ -1621,6 +1644,7 @@ def select_daily_global_events(
     horizon_min_days: int = 45,
     horizon_max_days: int = 150,
     niche_focus: Optional[str] = None,
+    score_fn: Callable[[Dict[str, Any]], float] = lambda s: float(s.get("demand_score", 80)),
 ) -> List[Dict[str, Any]]:
     """
     Pick `count` distinct, non-recently-repeated Global Events targeting the forward buyer window.
@@ -1637,7 +1661,11 @@ def select_daily_global_events(
             target_months.append(cur.month)
         cur = (cur + timedelta(days=32)).replace(day=1)
 
-    recent_ids = set(history.recent_event_ids() if history else [])
+    recent_ids = {
+        s["event_id"]
+        for s in GLOBAL_EVENTS_CATALOG + _demand_niche_events(ref)
+        if history and history.in_cooldown(s["event_id"], score_fn(s))
+    }
     window_end = (end_target.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
     window_start = start_target.replace(day=1)
 
@@ -1677,22 +1705,12 @@ def select_daily_global_events(
                     used.add(spec["event_id"])
         return selected[:count]
 
-    # Normal daily global rotation: primary forward window first (sorted by Adobe Stock demand_score), then expand across full catalog if needed
-    window_pool = sorted(
-        [s for s in GLOBAL_EVENTS_CATALOG if _in_window(s) or s.get("evergreen")],
-        key=lambda s: s.get("demand_score", 80),
-        reverse=True,
+    # Normal daily rotation: forward window first, then the full catalog, each drawn weighted by demand score
+    window_pool = [s for s in GLOBAL_EVENTS_CATALOG if _in_window(s) or s.get("evergreen")]
+    fresh_window = _weighted_order([s for s in window_pool if s["event_id"] not in recent_ids], score_fn, ref)
+    fresh_global = _weighted_order(
+        [s for s in GLOBAL_EVENTS_CATALOG if s["event_id"] not in recent_ids and s not in window_pool], score_fn, ref
     )
-    if window_pool:
-        shift = ref.toordinal() % len(window_pool)
-        window_pool = window_pool[shift:] + window_pool[:shift]
-
-    fresh_window = [s for s in window_pool if s["event_id"] not in recent_ids]
-    all_global_sorted = sorted(GLOBAL_EVENTS_CATALOG, key=lambda s: s.get("demand_score", 80), reverse=True)
-    fresh_global = [s for s in all_global_sorted if s["event_id"] not in recent_ids and s not in fresh_window]
-    if fresh_global:
-        g_shift = ref.toordinal() % len(fresh_global)
-        fresh_global = fresh_global[g_shift:] + fresh_global[:g_shift]
 
     # Fallback pool ordered from oldest-used to most-recently-used if all 40+ events were exhausted
     used_order = history.recent_event_ids() if history else []
@@ -1703,12 +1721,9 @@ def select_daily_global_events(
 
     # When in-season events are used up, fill with evergreen buyer-demand atom niches (always sell,
     # never out of season) BEFORE falling back to off-season catalog events or repeats.
-    demand_pool = [
-        n for n in _demand_niche_events(ref) if n["event_id"] not in recent_ids
-    ]
-    if demand_pool:
-        d_shift = ref.toordinal() % len(demand_pool)
-        demand_pool = demand_pool[d_shift:] + demand_pool[:d_shift]
+    demand_pool = _weighted_order(
+        [n for n in _demand_niche_events(ref) if n["event_id"] not in recent_ids], score_fn, ref
+    )
 
     candidate_pool = fresh_window + demand_pool + fresh_global + stale_pool
 

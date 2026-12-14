@@ -33,6 +33,7 @@ from src.pipeline.analytics import generate_portfolio_report
 from src.pipeline.cleaner import discover_reset_targets, execute_reset
 from src.pipeline.config import PROJECT_ROOT, load_config
 from src.pipeline.coordinator import PipelineCoordinator
+from src.pipeline.dedup import PortfolioIndex
 from src.pipeline.json_importer import import_json_batch
 from src.pipeline.llm_router import FreeTierLLMRouter
 from src.pipeline.logger import RunLogger
@@ -45,8 +46,20 @@ from src.pipeline.metadata import MetadataEngine
 from src.pipeline.outcomes import ReviewOutcomes, format_report, parse_review_text
 from src.pipeline.prompt_library import validate_prompt_pack
 from src.pipeline.researcher import HighDemandResearcher
+from src.pipeline.sales import (
+    ADOBE_COUNTS_FILENAME,
+    KEYWORD_PERFORMANCE_FILENAME,
+    build_keyword_performance,
+    counts_opportunity,
+    format_sales_report,
+    import_sales,
+    load_json,
+    parse_adobe_counts,
+    parse_sales_text,
+    save_json,
+)
 from src.pipeline.semantic_audit import SemanticAuditor
-from src.pipeline.uploader import AdobeSFTPUploader, split_into_staggered_batches
+from src.pipeline.uploader import AdobeSFTPUploader
 
 
 def print_banner(log_fn=print):
@@ -57,6 +70,10 @@ def print_banner(log_fn=print):
  ⚡ Step 4: Free-Tier Vision QC + SEO + Upscale + Compliance + .txt Log
 ===================================================================
 """)
+
+
+def _semantic_auditor(config) -> SemanticAuditor:
+    return SemanticAuditor(config.semantic_model_name, config.semantic_pretrained, config.semantic_audit_enabled)
 
 
 VALID_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"}
@@ -133,6 +150,11 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
         if sys.platform == "darwin":
             launchers = [
                 (
+                    base_dir / "run.command",
+                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.command "$@"\n',
+                    True,
+                ),
+                (
                     base_dir / "Step1_Research_Prompts.command",
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./Step1_Research_Prompts.command "$@"\n',
                     True,
@@ -156,6 +178,11 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
         elif sys.platform == "win32":
             launchers = [
                 (
+                    base_dir / "run.bat",
+                    f'@echo off\ncd /d "{project_root}"\ncall run.bat %*\n',
+                    False,
+                ),
+                (
                     base_dir / "Step1_Research_Prompts.bat",
                     f'@echo off\ncd /d "{project_root}"\ncall run.bat --research-all --director %*\n',
                     False,
@@ -178,6 +205,11 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             ]
         else:
             launchers = [
+                (
+                    base_dir / "run.sh",
+                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh "$@"\n',
+                    True,
+                ),
                 (
                     base_dir / "Step1_Research_Prompts.sh",
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research-all --director "$@"\n',
@@ -254,6 +286,8 @@ def run_research_step(config, count: int, niche: Optional[str] = None):
         market_client=_build_market_client(config),
         market_filter_enabled=config.market_signals_filter_enabled,
         market_min_opportunity=config.market_signals_min_opportunity,
+        semantic_auditor=_semantic_auditor(config),
+        semantic_prompt_threshold=config.semantic_prompt_threshold,
     )
     result = researcher.run_research(
         output_dir=prompts_dir,
@@ -312,6 +346,8 @@ def run_video_research_step(
         market_client=_build_market_client(config),
         market_filter_enabled=config.market_signals_filter_enabled,
         market_min_opportunity=config.market_signals_min_opportunity,
+        semantic_auditor=_semantic_auditor(config),
+        semantic_prompt_threshold=config.semantic_prompt_threshold,
     )
     result = researcher.run_video_research(
         output_dir=prompts_dir,
@@ -358,6 +394,8 @@ def run_research_all_step(
 
     if events_count is None:
         events_count = 1 if (niche and niche.strip()) else config.research_events_per_day
+    # An explicit --per-type is kept as asked; the daily default is shifted towards the strongest event
+    weighted_allocation = per_type_count is None
     if per_type_count is None:
         per_type_count = config.research_prompts_per_type
     if design_per_event is None:
@@ -382,9 +420,12 @@ def run_research_all_step(
         market_client=_build_market_client(config),
         market_filter_enabled=config.market_signals_filter_enabled,
         market_min_opportunity=config.market_signals_min_opportunity,
+        semantic_auditor=_semantic_auditor(config),
+        semantic_prompt_threshold=config.semantic_prompt_threshold,
     )
 
     result = researcher.run_unified_event_research(
+        weighted_allocation=weighted_allocation,
         output_dir=prompts_dir,
         events_count=events_count,
         per_type_count=per_type_count,
@@ -550,11 +591,8 @@ def _log_staggered_upload_preview(config, log_fn):
     pending = uploader.discover_pending_files(config.base_dir, custom_output=config.output_dir)
     if not pending:
         return
-    sub_batches = split_into_staggered_batches(
-        pending,
-        max_per_day=config.staggered_max_files_per_day,
-        priority_by_event_date=bool(getattr(config, "upload_priority_by_event_date", True)),
-        min_lead_days=int(getattr(config, "upload_min_lead_days", 21)),
+    sub_batches = uploader.plan_days(
+        config.base_dir, pending, config.staggered_max_files_per_day, custom_output=config.output_dir
     )
     log_fn(
         f"🗓️  STAGGERED UPLOAD SCHEDULE ({len(pending)} pending -> {len(sub_batches)} day(s), "
@@ -916,6 +954,19 @@ def main():
         help="Status for lines in --import-review that only contain a filename (e.g. a copy of the Refused page)"
     )
     parser.add_argument(
+        "--import-sales",
+        metavar="FILE",
+        default=None,
+        help="Import all-time downloads/earnings per file from the contributor portal (CSV/TSV or pasted table); "
+             "a new import replaces each file's earlier totals"
+    )
+    parser.add_argument(
+        "--import-adobe-counts",
+        metavar="FILE",
+        default=None,
+        help="Import Adobe Stock search result counts you noted by hand ('keyword, results, gen-AI results' per line)"
+    )
+    parser.add_argument(
         "--review-report",
         action="store_true",
         help="Show Adobe acceptance rate per asset type, batch/niche and style, plus top refusal reasons"
@@ -1052,6 +1103,8 @@ def main():
             batch_slug=args.batch_slug,
             theme=args.theme,
             dry_run=args.dry_run,
+            embed_text=_semantic_auditor(config).embed_text,
+            semantic_threshold=config.semantic_prompt_threshold,
         )
         print_banner()
         mode_tag = " [DRY RUN]" if res["dry_run"] else ""
@@ -1084,6 +1137,38 @@ def main():
             print(f"   • [{item['asset_type'].upper()}] {item['subject']}: {', '.join(item['issues'])}")
         return
 
+    if args.import_adobe_counts:
+        print_banner()
+        src = Path(args.import_adobe_counts).expanduser().resolve()
+        new = parse_adobe_counts(src.read_text(encoding="utf-8", errors="replace"))
+        counts_path = config.base_dir / ADOBE_COUNTS_FILENAME
+        save_json(counts_path, {**load_json(counts_path), **new})
+        print(f"📥 Adobe counts import: {src.name} -> {len(new)} keyword(s)")
+        for kw, c in sorted(new.items(), key=lambda kv: -counts_opportunity(kv[0], {kv[0]: kv[1]})):
+            print(f"   • {kw:32s} {c['results']:>10,} results | {c['genai']:>9,} gen-AI | "
+                  f"opportunity {counts_opportunity(kw, {kw: c}):.0f}/100")
+        if not new:
+            print("   ⚠️ No rows recognised. Use 'keyword, results, gen-AI results' per line.")
+        return
+
+    if args.import_sales:
+        print_banner()
+        src = Path(args.import_sales).expanduser().resolve()
+        rows = parse_sales_text(src.read_text(encoding="utf-8", errors="replace"))
+        outcomes = ReviewOutcomes.for_base_dir(config.base_dir)
+        res = import_sales(outcomes, rows, PortfolioIndex(config.base_dir / ".portfolio_index.json").entries)
+        outcomes.save()
+        save_json(config.base_dir / KEYWORD_PERFORMANCE_FILENAME, build_keyword_performance(outcomes))
+        print(f"📥 Sales import: {src.name} -> {len(rows)} file(s), {res['matched']} matched")
+        if res["unmatched"]:
+            print(f"   ⚠️ Not found in the upload log or portfolio (skipped): {', '.join(res['unmatched'][:10])}"
+                  + (f" and {len(res['unmatched']) - 10} more" if len(res["unmatched"]) > 10 else ""))
+        if not rows:
+            print("   ⚠️ No rows recognised. Needs a header with filename or title, plus downloads and/or earnings.")
+        for line in format_sales_report(outcomes):
+            print(line)
+        return
+
     if args.import_review or args.review_report:
         print_banner()
         outcomes = ReviewOutcomes.for_base_dir(config.base_dir)
@@ -1098,7 +1183,7 @@ def main():
                 print(f"   ℹ️ {counts['unknown_file']} file(s) were not in the upload log (added anyway).")
             if not rows:
                 print("   ⚠️ No rows recognised. Use '<filename> <accepted|refused> [reason]' per line, or --review-status.")
-        for line in format_report(outcomes.report(days=args.days or None)):
+        for line in format_report(outcomes.report(days=args.days or None)) + format_sales_report(outcomes):
             print(line)
         return
 

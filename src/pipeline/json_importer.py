@@ -226,6 +226,8 @@ def import_json_batch(
     retention_days: int = 120,
     similarity_threshold: float = 0.50,
     dry_run: bool = False,
+    embed_text=None,
+    semantic_threshold: float = 0.90,
 ) -> Dict[str, Any]:
     """
     Import, sanitize, deduplicate, and export an external JSON batch into the native pipeline.
@@ -257,6 +259,8 @@ def import_json_batch(
         history_path,
         retention_days=retention_days,
         similarity_threshold=similarity_threshold,
+        embed_text=embed_text,
+        semantic_threshold=semantic_threshold,
     )
 
     approved: List[Dict[str, Any]] = []

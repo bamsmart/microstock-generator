@@ -5,6 +5,7 @@ Fase 4: Commercial-Safe (MIT) OpenCLIP Semantic Deduplication & Keyword Relevanc
 - 100% lazy-loaded and gracefully skips when disabled or when HuggingFace weights aren't cached offline.
 """
 
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Tuple
 import numpy as np
@@ -75,7 +76,9 @@ class SemanticAuditor:
         try:
             import torch
             with Image.open(image_path) as raw:
-                im = ImageOps.exif_transpose(raw).convert("RGB")
+                im = ImageOps.exif_transpose(raw).convert("RGBA")
+                # Cutouts are compared on white, like the buyer sees them (plain RGB conversion gives black)
+                im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im).convert("RGB")
                 tensor = self._preprocess(im).unsqueeze(0)
             with torch.no_grad():
                 feat = self._model.encode_image(tensor)
@@ -84,12 +87,37 @@ class SemanticAuditor:
         except Exception:
             return None
 
+    def embed_text(self, text: str) -> Optional[List[float]]:
+        """CLIP text embedding (None if unavailable/offline)."""
+        if not text.strip() or not self._ensure_loaded():
+            return None
+        try:
+            import torch
+            with torch.no_grad():
+                feat = self._model.encode_text(self._tokenizer([text]))
+                return feat[0].cpu().numpy().tolist()
+        except Exception:
+            return None
+
+    def count_recent_concept(
+        self, embedding: List[float], entries: List[dict], threshold: float, exclude: Tuple[str, str], days: int = 30
+    ) -> int:
+        """Portfolio files of the same concept added in the last `days` (exclude = this file's (batch, filename))."""
+        cutoff = (datetime.now() - timedelta(days=days)).isoformat()
+        return sum(
+            1 for e in entries
+            if e.get("clip_vec") and str(e.get("date", "")) >= cutoff
+            and (e.get("batch"), e.get("filename")) != exclude
+            and self.cosine_similarity(embedding, e["clip_vec"]) >= threshold
+        )
+
     def find_semantic_duplicate(
         self,
         embedding: Optional[List[float]],
         portfolio_entries: List[dict],
         threshold: float = 0.92,
         exclude_filename: Optional[str] = None,
+        exclude_batch: Optional[str] = None,
     ) -> Optional[Tuple[dict, float]]:
         """Compare embedding against existing portfolio CLIP vectors."""
         if not embedding:
@@ -98,6 +126,8 @@ class SemanticAuditor:
         for entry in portfolio_entries:
             fn = entry.get("filename")
             if exclude_filename and fn == exclude_filename:
+                continue
+            if exclude_batch and entry.get("batch") == exclude_batch:
                 continue
             other_vec = entry.get("clip_vec")
             if not other_vec:

@@ -7,13 +7,16 @@ Keeps a rolling log of every generated prompt (default: last 120 days) in
 Duplicate detection:
   - Exact `variant_key` match (offline library combinations)
   - Fuzzy content similarity (Jaccard on subject-bearing words) >= threshold
+  - Same meaning (OpenCLIP text cosine), when OpenCLIP is installed
 """
 
 import json
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+from .semantic_audit import SemanticAuditor
 
 # Boilerplate words injected by the commercial recipe — ignored for similarity scoring
 _BOILERPLATE = {
@@ -43,10 +46,14 @@ def jaccard(a: set, b: set) -> float:
 
 
 class PromptHistory:
-    def __init__(self, history_path: Path, retention_days: int = 120, similarity_threshold: float = 0.5):
+    def __init__(self, history_path: Path, retention_days: int = 120, similarity_threshold: float = 0.5,
+                 embed_text: Optional[Callable[[str], Optional[List[float]]]] = None, semantic_threshold: float = 0.90):
         self.path = Path(history_path)
         self.retention_days = max(1, int(retention_days))
         self.threshold = float(similarity_threshold)
+        self._embed_text = embed_text
+        self.semantic_threshold = float(semantic_threshold)
+        self._vectors: Dict[str, Optional[List[float]]] = {}
         self.entries: List[Dict[str, Any]] = self._load()
         self._prune()
 
@@ -90,6 +97,16 @@ class PromptHistory:
         head = " ".join((raw_prompt or "").split()[:22])
         return f"{subject} {theme} {head}"
 
+    def _same_meaning(self, a: str, b: str) -> bool:
+        """Same subject in other words ('brass lantern' / 'golden metal lamp'); False without an embedder."""
+        if not self._embed_text or not a or not b:
+            return False
+        for t in (a, b):
+            if t not in self._vectors:
+                self._vectors[t] = self._embed_text(t)
+        va, vb = self._vectors[a], self._vectors[b]
+        return bool(va and vb) and SemanticAuditor.cosine_similarity(va, vb) >= self.semantic_threshold
+
     def is_duplicate(
         self,
         subject: str,
@@ -110,6 +127,8 @@ class PromptHistory:
             if subj_tokens and subj_tokens == set(e.get("subject_tokens", [])):
                 return True
             if jaccard(sig, set(e.get("sig_tokens", []))) >= self.threshold:
+                return True
+            if self._same_meaning(subject, str(e.get("subject", ""))):
                 return True
         return False
 

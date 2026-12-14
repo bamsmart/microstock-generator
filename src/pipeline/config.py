@@ -92,9 +92,12 @@ class PipelineConfig:
     tight_crop: bool = True
     tight_crop_margin_pct: float = 0.03
     auto_reupscale_if_under_4mp: bool = True
+    max_post_crop_enlarge: float = 1.25   # Max linear enlargement when the canvas is under 4 MP
 
     # Validation & QA (Adobe Stock Rules + Scientific IQA)
     min_megapixels: float = 4.0
+    min_source_mp: float = 2.0            # Raw photo/scene below this is rejected before upscaling (0 = off)
+    source_mp_reject: bool = True         # False = warning only
     max_megapixels: float = 100.0
     max_file_size_mb: float = 45.0
     max_filename_chars: int = 30
@@ -134,9 +137,13 @@ class PipelineConfig:
     semantic_pretrained: str = "laion2b_s34b_b79k"
     semantic_dup_threshold: float = 0.92
     min_keyword_relevance: float = 0.16
+    semantic_prompt_threshold: float = 0.90   # Text cosine: new prompt subject vs. prompt history
+    semantic_concept_threshold: float = 0.85  # Image cosine: same concept
+    max_assets_per_concept: int = 3           # Per 30 days
 
     # Metadata & Compliance
     gemini_text_model: str = "gemini-3.8-flash"
+    gemini_qc_model: str = "gemini-3.5-flash"  # Vision QC gate (non-lite); falls back to gemini_text_model
     gemini_fallback_models: List[str] = field(default_factory=lambda: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"])
     groq_model: str = "openai/gpt-oss-120b"
     groq_vision_model: str = "qwen/qwen3.8-27b"
@@ -207,6 +214,7 @@ class PipelineConfig:
     staggered_upload_enabled: bool = False
     staggered_max_files_per_day: int = 5
     staggered_interval_hours: int = 24
+    staggered_max_per_event_per_day: int = 2   # 0 = off
     upload_priority_by_event_date: bool = True  # Seasonal batches closest to their event go first
     upload_min_lead_days: int = 21              # Event batches closer than this are flagged as too late
 
@@ -339,8 +347,12 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.tight_crop_margin_pct = float(seg.get("tight_crop_margin_pct", cfg.tight_crop_margin_pct))
     cfg.auto_reupscale_if_under_4mp = seg.get("auto_reupscale_if_under_4mp", cfg.auto_reupscale_if_under_4mp)
 
+    cfg.max_post_crop_enlarge = float(seg.get("max_post_crop_enlarge", cfg.max_post_crop_enlarge))
+
     # Validation & QA
     val = data.get("validation", {})
+    cfg.min_source_mp = float(val.get("min_source_mp", cfg.min_source_mp))
+    cfg.source_mp_reject = bool(val.get("source_mp_reject", cfg.source_mp_reject))
     cfg.min_megapixels = float(val.get("min_megapixels", cfg.min_megapixels))
     cfg.max_megapixels = float(val.get("max_megapixels", cfg.max_megapixels))
     cfg.max_file_size_mb = float(val.get("max_file_size_mb", cfg.max_file_size_mb))
@@ -382,10 +394,14 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.semantic_pretrained = sem.get("pretrained", cfg.semantic_pretrained)
     cfg.semantic_dup_threshold = float(sem.get("semantic_dup_threshold", cfg.semantic_dup_threshold))
     cfg.min_keyword_relevance = float(sem.get("min_keyword_relevance", cfg.min_keyword_relevance))
+    cfg.semantic_prompt_threshold = float(sem.get("prompt_dup_threshold", cfg.semantic_prompt_threshold))
+    cfg.semantic_concept_threshold = float(sem.get("concept_threshold", cfg.semantic_concept_threshold))
+    cfg.max_assets_per_concept = int(sem.get("max_assets_per_concept", cfg.max_assets_per_concept))
 
     # Metadata & Free-Tier Cloud AI
     meta = data.get("metadata", {})
     cfg.gemini_text_model = meta.get("gemini_text_model", cfg.gemini_text_model)
+    cfg.gemini_qc_model = meta.get("gemini_qc_model", cfg.gemini_qc_model)
     cfg.max_title_chars = int(meta.get("max_title_chars", cfg.max_title_chars))
     cfg.min_keywords = int(meta.get("min_keywords", cfg.min_keywords))
     cfg.max_keywords = int(meta.get("max_keywords", cfg.max_keywords))
@@ -464,6 +480,9 @@ def load_config(config_path: Path = None) -> PipelineConfig:
         sftp_cfg.get("staggered_max_files_per_day", cfg.staggered_max_files_per_day)
     )
     cfg.staggered_interval_hours = int(sftp_cfg.get("staggered_interval_hours", cfg.staggered_interval_hours))
+    cfg.staggered_max_per_event_per_day = int(
+        sftp_cfg.get("max_per_event_per_day", cfg.staggered_max_per_event_per_day)
+    )
     cfg.upload_priority_by_event_date = bool(
         sftp_cfg.get("priority_by_event_date", cfg.upload_priority_by_event_date)
     )

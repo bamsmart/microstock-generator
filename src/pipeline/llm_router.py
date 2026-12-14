@@ -409,9 +409,10 @@ class FreeTierLLMRouter:
         mime_type: str = "image/jpeg",
         expect_json: bool = True,
         log_callback=None,
+        primary_model: Optional[str] = None,
     ) -> str:
         """Call primary Gemini model, retrying once on 503 and falling back to Flash-Lite models."""
-        candidates = _dedupe_models(self.gemini_model, self.gemini_fallback_models)
+        candidates = _dedupe_models(primary_model, self.gemini_model, self.gemini_fallback_models)
         last_err: Optional[Exception] = None
         for idx, model_name in enumerate(candidates):
             try:
@@ -562,6 +563,7 @@ class FreeTierLLMRouter:
         user_prompt: str,
         mime_type: str = "image/jpeg",
         log_callback=None,
+        gemini_model: Optional[str] = None,
     ) -> Tuple[Optional[Dict[str, Any]], str]:
         """
         Try free-tier Vision providers in priority order:
@@ -582,7 +584,7 @@ class FreeTierLLMRouter:
             self._throttle(log_callback=log_callback)
             t0 = time.monotonic()
             model_label = {
-                "gemini": self.gemini_model,
+                "gemini": gemini_model or self.gemini_model,
                 "groq": self.groq_vision_model,
                 "nvidia": self.nvidia_vision_model,
                 "github": self.github_vision_model,
@@ -599,6 +601,7 @@ class FreeTierLLMRouter:
                         mime_type=mime_type,
                         expect_json=True,
                         log_callback=log_callback,
+                        primary_model=gemini_model,
                     )
                 elif provider == "groq":
                     raw = self._call_openai_compat_candidates(

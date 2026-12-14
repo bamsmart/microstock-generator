@@ -601,8 +601,17 @@ def refine_alpha_boundary(alpha: np.ndarray, feather_radius: float = 0.8) -> np.
     return refined
 
 
-def tight_crop_rgba(img_rgba: Image.Image, margin_pct: float = 0.03) -> Image.Image:
-    """Crop excess empty transparent canvas with a clean breathing margin."""
+def tight_crop_rgba(
+    img_rgba: Image.Image,
+    margin_pct: float = 0.03,
+    min_megapixels: float = 0.0,
+) -> Image.Image:
+    """
+    Crop excess empty transparent canvas with a clean breathing margin.
+    If the tight crop would fall below `min_megapixels`, the crop box is grown evenly around the
+    subject (extra transparent margin, still inside the canvas) instead of shrinking the file and
+    re-enlarging it later: enlarging a small crop softens edges and creates halo fringes.
+    """
     alpha = img_rgba.split()[3]
     bbox = alpha.getbbox()
     if not bbox:
@@ -616,6 +625,24 @@ def tight_crop_rgba(img_rgba: Image.Image, margin_pct: float = 0.03) -> Image.Im
     new_top = max(0, top - margin)
     new_right = min(w, right + margin)
     new_bottom = min(h, bottom + margin)
+
+    target_px = float(min_megapixels) * 1_000_000.0
+    if target_px > 0 and (new_right - new_left) * (new_bottom - new_top) < target_px:
+        if w * h <= target_px:
+            return img_rgba  # whole canvas is the largest crop available
+        cw, ch = new_right - new_left, new_bottom - new_top
+        grow = (target_px / max(1.0, cw * ch)) ** 0.5
+        tw, th = min(w, int(round(cw * grow)) + 2), min(h, int(round(ch * grow)) + 2)
+        # If one side hits the canvas edge, spend the remaining area on the other side
+        if tw * th < target_px:
+            if tw >= w:
+                th = min(h, int(target_px / w) + 2)
+            elif th >= h:
+                tw = min(w, int(target_px / h) + 2)
+        cx, cy = (new_left + new_right) / 2.0, (new_top + new_bottom) / 2.0
+        new_left = int(max(0, min(w - tw, round(cx - tw / 2.0))))
+        new_top = int(max(0, min(h - th, round(cy - th / 2.0))))
+        new_right, new_bottom = new_left + tw, new_top + th
 
     return img_rgba.crop((new_left, new_top, new_right, new_bottom))
 
@@ -649,7 +676,8 @@ class PostProcessor:
         self,
         input_image_path: Path,
         output_image_path: Path,
-        log_callback=print
+        log_callback=print,
+        target_max_mp: Optional[float] = None,
     ) -> Tuple[bool, str]:
         """
         5-Stage Ultimate Isolated PNG Pipeline:
@@ -662,7 +690,8 @@ class PostProcessor:
         try:
             with Image.open(input_image_path) as raw_img_file:
                 raw_img = ImageOps.exif_transpose(raw_img_file)
-                target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
+                if target_max_mp is None:
+                    target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
                 raw_img, was_supersampled = downsample_to_target_mp(raw_img, target_max_mp)
                 if was_supersampled:
                     sw, sh = raw_img.size
@@ -727,23 +756,39 @@ class PostProcessor:
                     if getattr(self.config, "use_pymatting_foreground", True):
                         rgb = recover_foreground_pymatting(rgb, alpha)
 
+                # Near-invisible fringe (alpha <= 10) that keeps its RGB is what the halo validator rejects
+                faint = alpha <= 10
+                rgb[faint] = 0
+                alpha[faint] = 0
                 clean_np = np.dstack((rgb, alpha))
                 clean_pil = Image.fromarray(clean_np, mode="RGBA")
 
-                # Tight crop
+                # Tight crop (keeps >= min MP by widening the transparent margin, never by enlarging)
                 if self.config.tight_crop:
-                    clean_pil = tight_crop_rgba(clean_pil, margin_pct=self.config.tight_crop_margin_pct)
+                    clean_pil = tight_crop_rgba(
+                        clean_pil,
+                        margin_pct=self.config.tight_crop_margin_pct,
+                        min_megapixels=float(self.config.min_megapixels) + 0.05,
+                    )
 
-                # 4.0 MP Guard: if tight-crop shrank below 4.0 MP, scale cleanly to >= 4.2 MP
+                # 4.0 MP Guard: only when the whole canvas is below the floor. Limited to a gentle
+                # <= 1.25x linear enlargement; larger gaps are left for the validator to reject.
                 w, h = clean_pil.size
                 mp = (w * h) / 1_000_000.0
                 if mp < self.config.min_megapixels and self.config.auto_reupscale_if_under_4mp:
-                    scale_up = (4.2 / max(mp, 0.1)) ** 0.5
-                    new_w = int(round(w * scale_up))
-                    new_h = int(round(h * scale_up))
-                    log_callback(f"  ℹ️ Tight-crop was {mp:.2f} MP (<4.0 MP). Scaling smoothly to {new_w}x{new_h} px...")
-                    clean_pil = clean_pil.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                    w, h = clean_pil.size
+                    scale_up = (4.05 / max(mp, 0.1)) ** 0.5
+                    max_lin = float(self.config.max_post_crop_enlarge)
+                    if scale_up <= max_lin:
+                        new_w = int(round(w * scale_up))
+                        new_h = int(round(h * scale_up))
+                        log_callback(f"  ℹ️ Canvas was {mp:.2f} MP (<4.0 MP). Gentle {scale_up:.2f}x enlarge to {new_w}x{new_h} px...")
+                        clean_pil = clean_pil.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                        w, h = clean_pil.size
+                    else:
+                        log_callback(
+                            f"  ⚠️ Canvas only {mp:.2f} MP: needs {scale_up:.2f}x enlargement (> {max_lin:.2f}x). "
+                            "Not enlarging (soft edges/halo). Download the source at 2K/4K instead."
+                        )
 
                 # Save with maximum lossless compression + mandatory sRGB IEC61966-2.1 ICC profile
                 output_image_path.parent.mkdir(parents=True, exist_ok=True)
@@ -779,7 +824,8 @@ class PostProcessor:
         self,
         input_image_path: Path,
         output_image_path: Path,
-        log_callback=print
+        log_callback=print,
+        target_max_mp: Optional[float] = None,
     ) -> Tuple[bool, str]:
         """
         Processes a full-scene asset into a compliant high-quality sRGB JPEG:
@@ -790,7 +836,8 @@ class PostProcessor:
         try:
             with Image.open(input_image_path) as raw_img_file:
                 raw_img = ImageOps.exif_transpose(raw_img_file)
-                target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
+                if target_max_mp is None:
+                    target_max_mp = float(getattr(self.config, "target_max_megapixels", 20.0))
                 raw_img, was_supersampled = downsample_to_target_mp(raw_img, target_max_mp)
                 if was_supersampled:
                     sw, sh = raw_img.size

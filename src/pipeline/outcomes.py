@@ -150,7 +150,7 @@ class ReviewOutcomes:
         tmp.replace(self.path)
 
     def record_upload(self, filename: str, asset_type: str = "", batch: str = "", style: str = "",
-                      title: str = "", when: Optional[datetime] = None) -> None:
+                      title: str = "", when: Optional[datetime] = None, keywords: Optional[List[str]] = None) -> None:
         now = (when or datetime.now()).isoformat(timespec="seconds")
         rec = self.data.get(filename, {})
         rec.update({
@@ -158,6 +158,7 @@ class ReviewOutcomes:
             "batch": batch or rec.get("batch", ""),
             "style": style or rec.get("style", ""),
             "title": title or rec.get("title", ""),
+            "keywords": list(keywords or [])[:10] or rec.get("keywords", []),
             "uploaded_at": rec.get("uploaded_at") or now,
         })
         rec.setdefault("status", "pending")

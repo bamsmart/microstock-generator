@@ -290,9 +290,14 @@ def audit_metadata(
             warnings.append(f"Removed '{term}' from title.")
     t = re.sub(r"\s{2,}", " ", t).strip(" -:;.")
     if len(t) > max_title_chars:
-        cut = t[:max_title_chars]
-        t = cut.rsplit(" ", 1)[0] if " " in cut else cut
         warnings.append(f"Title shortened to <= {max_title_chars} chars.")
+    try:
+        from .compliance import smart_truncate_title
+        t = smart_truncate_title(t, max_title_chars)
+    except Exception:  # pragma: no cover - standalone use
+        if len(t) > max_title_chars:
+            cut = t[:max_title_chars]
+            t = cut.rsplit(" ", 1)[0] if " " in cut else cut
 
     seen = set()
     kws: List[str] = []
@@ -308,10 +313,55 @@ def audit_metadata(
             continue
         seen.add(k)
         kws.append(k)
+    kws, align_warn = align_keywords_with_title(t, kws)
+    warnings.extend(align_warn)
     if len(kws) > max_keywords:
         kws = kws[:max_keywords]
         warnings.append(f"Keywords capped at {max_keywords}.")
     return t, kws, warnings
+
+
+_TITLE_ALIGN_STOP = {
+    "a", "an", "the", "and", "or", "of", "on", "in", "with", "for", "to", "at", "by", "from",
+    "over", "under", "into", "onto", "as", "near", "its", "isolated", "background", "view",
+}
+
+
+def title_core_words(title: str) -> List[str]:
+    """Distinct content words of a title (>= 3 letters, no connectors/digits), in title order."""
+    out: List[str] = []
+    for w in re.findall(r"[a-z][a-z\-]+", _norm(title)):
+        if len(w) >= 3 and w not in _TITLE_ALIGN_STOP and w not in out:
+            out.append(w)
+    return out
+
+
+def align_keywords_with_title(title: str, keywords: List[str], top_n: int = 5) -> Tuple[List[str], List[str]]:
+    """
+    Adobe search indexes title AND keywords; phrases repeated in both rank stronger.
+    Reorders (never adds or drops) so the top slots cover as many title words as possible,
+    starting from the first keyword that names something in the title.
+    """
+    core = title_core_words(title)
+    words = {k: set(re.findall(r"[a-z][a-z\-]+", k)) & set(core) for k in keywords}
+    matched = [k for k in keywords if words[k]]
+    if not matched:
+        return list(keywords), []
+    top = [matched[0]]
+    covered = set(words[matched[0]])
+    while len(top) < top_n:
+        best = max(matched, key=lambda k: len(words[k] - covered))
+        if not words[best] - covered:
+            break
+        top.append(best)
+        covered |= words[best]
+    new = top + [k for k in keywords if k not in top]
+    warnings = []
+    if new != list(keywords):
+        warnings.append("Keywords reordered to match the title.")
+    if len(covered) < min(3, len(core)):
+        warnings.append(f"Only {len(covered)} title word(s) appear in the top {top_n} keywords.")
+    return new, warnings
 
 
 def adobe_content_type(asset_type: str, prompt: str = "") -> str:
@@ -473,3 +523,135 @@ def drill_niche(topic: str, depth: int = 3) -> List[str]:
                 if start < len(ladder):
                     out.append(ladder[min(len(ladder) - 1, max(start, depth))])
     return out
+
+
+# ---------------------------------------------------------------------------
+# "Similar content in our collection" guard (collection-level saturation)
+# Adobe compares new files against the WHOLE collection, not only your own portfolio.
+# Generic AI clichés (a red ornament, a halved avocado, a gift box, a silk-wave background)
+# already exist by the tens of thousands, so a generic subject is refused even when it is
+# new for you. A subject passes only when it is drilled into a specific niche.
+# ---------------------------------------------------------------------------
+SATURATED_SUBJECTS: Dict[str, str] = {
+    **OVERSUPPLIED_SUBJECTS,
+    r"\bchristmas (?:ornament|bauble|ball)s?\b|\bbaubles?\b|\bornaments?\b": "Christmas ornament / bauble",
+    r"\bchristmas tree\b": "Christmas tree",
+    r"\bgift box(?:es)?\b|\bpresents?\b|\bwrapped gift\b": "gift box",
+    r"\bpine (?:sprig|branch|branches|cone|cones)\b|\bpinecones?\b": "pine sprig / cone",
+    r"\bcandy canes?\b|\bgingerbread (?:man|men|cookies?)\b|\bsnowflakes?\b": "Christmas candy & snowflakes",
+    r"\bpumpkins?\b|\bjack[- ]o[- ]lanterns?\b": "pumpkin",
+    r"\bapples?\b|\bavocados?\b|\blemons?\b|\bstrawberr(?:y|ies)\b|\bbananas?\b|\bcroissants?\b": "single common fruit / pastry",
+    r"\beaster eggs?\b|\bfour[- ]leaf clover\b|\bshamrock\b": "Easter egg / clover",
+    r"\b(?:red |valentine )?hearts?\b(?! rate| health| monitor)": "heart shape",
+    r"\babstract (?:\w+ )?(?:gradient|wave|waves|fluid|silk|swirl|bokeh)\b|\bgradient background\b|\bsilk waves?\b": "abstract gradient / wave background",
+    r"\bpodiums?\b|\bpedestals?\b|\bproduct display stage\b": "product podium",
+    r"\blight ?bulb\b|\bpiggy bank\b|\brocket launch\b|\bshopping cart\b": "concept icon (bulb, piggy bank, rocket, cart)",
+    r"\bcoffee beans?\b|\bcoffee cup\b|\bcup of coffee\b|\blatte art\b": "coffee",
+    r"\bramadan lanterns?\b|\bcrescent moon\b|\bdiya lamps?\b": "festival lantern / crescent",
+    r"\bmonstera\b|\bsucculents?\b": "houseplant",
+}
+
+# Words that never make a saturated subject specific (colors, finishes, sizes, packaging, filler)
+_GENERIC_SUBJECT_WORDS = {
+    "red", "green", "blue", "gold", "golden", "silver", "white", "black", "pink", "purple", "orange", "yellow",
+    "brown", "navy", "crimson", "emerald", "teal", "cream", "beige", "pastel", "bright", "dark", "light",
+    "shiny", "glossy", "matte", "metallic", "polished", "sparkling", "glowing", "festive", "cute", "beautiful",
+    "simple", "classic", "modern", "vintage", "traditional", "elegant", "luxury", "premium", "minimal",
+    "minimalist", "small", "large", "big", "tiny", "single", "one", "two", "three", "pair", "set", "group",
+    "fresh", "ripe", "whole", "half", "halved", "sliced", "slice", "wrapped", "wrapping", "kraft", "paper",
+    "ribbon", "bow", "satin", "with", "and", "the", "for", "isolated", "cutout", "icon", "clay", "render",
+    "object", "background", "photo", "illustration", "studio", "shot", "view", "close", "closeup", "top",
+    "leaf", "leaves", "stem", "christmas", "xmas", "holiday", "seasonal", "decoration", "decorative",
+    "ornament", "ornaments", "box", "boxes", "abstract", "gradient", "wave", "waves", "texture", "design",
+}
+
+_SUBJECT_WORD_RE = re.compile(r"[a-z]{3,}")
+
+
+def assess_saturation(subject: str, min_specific_words: int = 2) -> List[str]:
+    """
+    Flag subjects Adobe Stock already holds by the tens of thousands ("Similar content in our
+    collection"). Returns [] when the subject is not a known cliché, or when it is drilled into a
+    niche with at least `min_specific_words` distinctive words beyond the cliché itself
+    (e.g. 'Ukrainian straw Christmas ornament' passes, 'red Christmas ornament' does not).
+    """
+    low = _norm(subject)
+    if not low:
+        return []
+    hits: List[str] = []
+    stripped = low
+    for pat, label in SATURATED_SUBJECTS.items():
+        if re.search(pat, low):
+            if label not in hits:
+                hits.append(label)
+            stripped = re.sub(pat, " ", stripped)
+    if not hits:
+        return []
+    specific = [w for w in _SUBJECT_WORD_RE.findall(stripped) if w not in _GENERIC_SUBJECT_WORDS]
+    if len(set(specific)) >= min_specific_words:
+        return []
+    return [f"saturated subject on Adobe Stock ({h})" for h in hits]
+
+
+def page_one_avoid_line(kinds: Tuple[str, ...] = ("video", "illustration")) -> str:
+    """
+    Page-one results show what Adobe ALREADY has in bulk. Tell the research LLM to treat them as
+    saturated (only usable with a clearly different subject or use case), never as a target to copy.
+    """
+    parts = []
+    for kind in kinds:
+        items = PAGE_ONE_TRENDS_DEC2026.get(kind) or []
+        if items:
+            parts.append(f"{kind} = {'; '.join(items)}")
+    if not parts:
+        return ""
+    return (
+        "ALREADY SATURATED ON ADOBE STOCK PAGE ONE (do NOT recreate these looks or subjects; Adobe refuses close "
+        "matches as 'Similar content in our collection'. Use a theme from this list only with a clearly different, "
+        "specific subject, viewpoint and buyer use): " + " | ".join(parts)
+    )
+
+
+SATURATION_PROMPT_LINE = (
+    "COLLECTION SIMILARITY GUARD: Adobe compares every new file with its whole collection. Do NOT propose generic AI "
+    "clichés: plain Christmas ornament or bauble, gift box with ribbon, pine sprig or pinecone, candy cane, pumpkin, "
+    "single apple/avocado/lemon/croissant, Easter egg, red heart, light bulb idea, piggy bank, product podium, coffee cup "
+    "or beans, Ramadan lantern or crescent moon, monstera or succulent, abstract gradient/silk-wave/bokeh background. "
+    "If the event needs one of these, make it specific (material, region, craft technique, real use situation), e.g. "
+    "'Filipino capiz-shell parol star lantern' instead of 'Christmas lantern'."
+)
+
+# Cutout-safe camera viewpoints: the same 100mm f/11 front shot for every isolated PNG makes a whole
+# portfolio look alike. Rotating the viewpoint keeps the silhouette clean but changes the image.
+STYLE_VARIANTS["isolated_view"] = [
+    "three-quarter view from slightly above",
+    "straight-on front view at eye level",
+    "top-down overhead view",
+    "side profile view",
+    "low three-quarter hero angle",
+    "slightly tilted 45-degree view showing top and front",
+]
+
+
+def upscaled_output_target_mp(
+    raw_mp: float,
+    asset_type: str = "scene",
+    target_max_mp: float = RECOMMENDED_OUTPUT_MP,
+    min_mp: float = ADOBE_MIN_MP,
+    scene_floor_mp: float = 4.8,
+    isolated_floor_mp: float = 7.0,
+) -> float:
+    """
+    Output size cap for a file that had to be AI-upscaled because its source was below Adobe's 4 MP.
+
+    A GAN upscale invents texture; at 100% zoom (how reviewers inspect) that texture is the
+    'Quality Issues' refusal. The smaller the final file, the more of that invented texture the
+    Lanczos downsample removes. So upscaled files stop just above the 4 MP minimum instead of
+    being pushed to the 9 MP sweet spot used for native 2K/4K downloads. Isolated PNGs keep
+    headroom because the tight crop removes ~1/3 of the pixels afterwards.
+    Native sources (raw_mp >= min_mp) keep `target_max_mp`.
+    """
+    if raw_mp <= 0 or raw_mp >= min_mp:
+        return float(target_max_mp)
+    floor = isolated_floor_mp if (asset_type or "").lower() == "isolated" else scene_floor_mp
+    return float(min(target_max_mp, max(floor, min_mp + 0.3)))

@@ -734,8 +734,8 @@ def test_missing_result_asset_mid_run_skips_without_crash():
         coord = PipelineCoordinator(cfg)
         real_process_scene = coord.postprocessor.process_scene_jpeg
 
-        def delete_first_after_second(src, dst, log_callback=print):
-            ok, err = real_process_scene(src, dst, log_callback=log_callback)
+        def delete_first_after_second(src, dst, log_callback=print, **kwargs):
+            ok, err = real_process_scene(src, dst, log_callback=log_callback, **kwargs)
             if dst.name == "img_b.jpg":
                 first_out = dst.parent / "img_a.jpg"
                 if first_out.exists():

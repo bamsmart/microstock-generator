@@ -19,13 +19,16 @@ import tempfile
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
 from .config import PipelineConfig
+from .dedup import PortfolioIndex
 from .logger import redact_secrets
 from .manifest import ManifestManager, calculate_file_hash
 from .outcomes import ReviewOutcomes, style_from_prompt
+from .sales import event_key
+from .semantic_audit import SemanticAuditor
 
 UPLOADABLE_EXTS = {".jpg", ".jpeg", ".png", ".mp4", ".mov"}
 
@@ -54,26 +57,35 @@ def batch_priority(batch_name: str, today: Optional[date] = None, min_lead_days:
     return (1, days)
 
 
+def _batch_name(file_path: Path) -> str:
+    return file_path.parent.parent.name if file_path.parent.name == "result" else file_path.parent.name
+
+
 def split_into_staggered_batches(
     pending: List[Tuple[Path, Path]],
     max_per_day: int = 5,
     priority_by_event_date: bool = False,
     min_lead_days: int = 21,
     today: Optional[date] = None,
+    max_per_event: int = 0,
+    same_concept: Optional[Callable[[Path, Path], bool]] = None,
+    already_today: Optional[List[Tuple[Path, Path]]] = None,
 ) -> List[List[Tuple[Path, Path]]]:
     """
     Interleave pending files across different batch folders (concept diversification)
     and chunk into daily sub-batches of at most `max_per_day` files.
     With priority_by_event_date, seasonal batches whose event is closest (but still reachable)
     go first; files are interleaved within each priority tier.
+    A file moves to a later day when its day already has `max_per_event` files of the same event (0 = off)
+    or a file of the `same_concept`. `already_today` (files sent earlier in this window) counts against the
+    first day, which is returned empty when nothing more may go out today.
     """
     if not pending:
         return []
     limit = max(1, int(max_per_day))
     by_batch: Dict[str, List[Tuple[Path, Path]]] = {}
     for fp, mp in pending:
-        batch_key = fp.parent.parent.name if fp.parent.name == "result" else fp.parent.name
-        by_batch.setdefault(batch_key, []).append((fp, mp))
+        by_batch.setdefault(_batch_name(fp), []).append((fp, mp))
 
     # Round-robin across batches so every daily sub-batch mixes distinct themes
     interleaved: List[Tuple[Path, Path]] = []
@@ -92,7 +104,24 @@ def split_into_staggered_batches(
                 if q:
                     interleaved.append(q.pop(0))
 
-    return [interleaved[i:i + limit] for i in range(0, len(interleaved), limit)]
+    def fits(day: List[Tuple[Path, Path]], fp: Path) -> bool:
+        if len(day) >= limit:
+            return False
+        event = event_key(_batch_name(fp))
+        if max_per_event > 0 and sum(event_key(_batch_name(o)) == event for o, _ in day) >= max_per_event:
+            return False
+        return not (same_concept and any(same_concept(fp, o) for o, _ in day))
+
+    sent = list(already_today or [])
+    days: List[List[Tuple[Path, Path]]] = [list(sent)]
+    for item in interleaved:
+        day = next((d for d in days if fits(d, item[0])), None)
+        if day is None:
+            days.append([item])
+        else:
+            day.append(item)
+    days[0] = days[0][len(sent):]
+    return days
 
 
 class StaggeredUploadState:
@@ -154,6 +183,19 @@ class StaggeredUploadState:
         if remaining > 0:
             return remaining, None
         return 0, eligible_at
+
+    def files_in_window(self, interval_hours: int = 24, now: Optional[datetime] = None) -> List[str]:
+        """Names of the files already uploaded in the current window."""
+        try:
+            start = datetime.fromisoformat(str(self.data.get("window_started_at")))
+        except ValueError:
+            return []
+        if (now or datetime.now()) >= start + timedelta(hours=int(interval_hours)):
+            return []
+        return [
+            f for h in self.data.get("history", [])
+            if str(h.get("uploaded_at", "")) >= start.isoformat(timespec="seconds") for f in h.get("files", [])
+        ]
 
     def can_upload_now(
         self,
@@ -503,10 +545,53 @@ class AdobeSFTPUploader:
                     batch=batch,
                     style=style_from_prompt(str(rec.get("prompt", ""))),
                     title=str(rec.get("title", "")),
+                    keywords=list(rec.get("keywords") or []),
                 )
             outcomes.save()
         except Exception as e:  # never break an upload because of the log
             log_callback(f"⚠️ Could not log pending reviews: {redact_secrets(str(e))}")
+
+    def plan_days(
+        self,
+        base_dir: Path,
+        pending: List[Tuple[Path, Path]],
+        max_per_day: int,
+        custom_output: Optional[Path] = None,
+        sent_names: Optional[List[str]] = None,
+    ) -> List[List[Tuple[Path, Path]]]:
+        """Daily sub-batches under the anti-similar rules (per-event cap, one file per concept per day)."""
+        entries = {
+            (e.get("batch"), e.get("filename")): e
+            for e in PortfolioIndex(Path(base_dir) / ".portfolio_index.json").entries
+        }
+        threshold = float(self.config.semantic_concept_threshold)
+
+        def same_concept(a: Path, b: Path) -> bool:
+            ea, eb = entries.get((_batch_name(a), a.name)), entries.get((_batch_name(b), b.name))
+            if not ea or not eb:
+                return False
+            if ea.get("clip_vec") and eb.get("clip_vec"):
+                return SemanticAuditor.cosine_similarity(ea["clip_vec"], eb["clip_vec"]) >= threshold
+            # Without OpenCLIP: titles sharing most of their words
+            ta, tb = (PortfolioIndex._title_words(e.get("title", "")) for e in (ea, eb))
+            return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= 0.6
+
+        root = custom_output or Path(base_dir)
+        sent = [
+            (p, p.parent / "manifest.json")
+            for name in sent_names or []
+            for p in [next((c for pat in ("*/result", "result", "*", ".") for c in root.glob(f"{pat}/{name}")), None)]
+            if p
+        ]
+        return split_into_staggered_batches(
+            pending,
+            max_per_day=max_per_day,
+            priority_by_event_date=bool(self.config.upload_priority_by_event_date),
+            min_lead_days=int(self.config.upload_min_lead_days),
+            max_per_event=int(self.config.staggered_max_per_event_per_day),
+            same_concept=same_concept,
+            already_today=sent,
+        )
 
     def upload_pending(
         self,
@@ -537,11 +622,10 @@ class AdobeSFTPUploader:
         state: Optional[StaggeredUploadState] = None
 
         if use_staggered:
-            sub_batches = split_into_staggered_batches(
-                pending,
-                max_per_day=daily_limit,
-                priority_by_event_date=bool(getattr(self.config, "upload_priority_by_event_date", True)),
-                min_lead_days=int(getattr(self.config, "upload_min_lead_days", 21)),
+            state = StaggeredUploadState(Path(base_dir) / ".upload_schedule_state.json")
+            sub_batches = self.plan_days(
+                base_dir, pending, daily_limit, custom_output=custom_output,
+                sent_names=[] if force_now else state.files_in_window(interval_hours),
             )
             batch_to_send = sub_batches[0]
             log_callback(
@@ -572,8 +656,7 @@ class AdobeSFTPUploader:
                 log_callback(f"  • [{idx}/{len(pending)}] {fp.parent.parent.name}/{fp.parent.name}/{fp.name} ({size_mb:.2f} MB)")
             return {"pending": len(pending), "uploaded": 0, "failed": 0, "dry_run": True, "staggered": False}
 
-        if use_staggered:
-            state = StaggeredUploadState(Path(base_dir) / ".upload_schedule_state.json")
+        if state is not None:
             if not force_now:
                 remaining_quota, eligible_at = state.remaining_quota_now(
                     daily_limit=daily_limit, interval_hours=interval_hours
@@ -597,6 +680,16 @@ class AdobeSFTPUploader:
                     }
                 if remaining_quota < len(batch_to_send):
                     batch_to_send = batch_to_send[:remaining_quota]
+                if not batch_to_send:
+                    log_callback(
+                        "⏳ Nothing more today: the remaining files share an event or concept with today's uploads "
+                        "(Adobe 'Similar content' guard). They go out in the next window."
+                    )
+                    return {
+                        "pending": len(pending), "uploaded": 0, "failed": 0, "dry_run": False,
+                        "staggered": True, "deferred": True,
+                        "scheduled_days": len(sub_batches), "today_batch_size": 0,
+                    }
 
         if not self.is_configured():
             log_callback(
@@ -645,7 +738,8 @@ class AdobeSFTPUploader:
                 "\n📋 NEXT (1-MINUTE HYBRID FINALIZATION ON ADOBE STOCK PORTAL):\n"
                 "  1. Open https://contributor.stock.adobe.com/ -> Uploaded Files (New)\n"
                 "  2. Upload 'adobe_stock_metadata.csv' from each batch's result/ folder (if ExifTool wasn't used)\n"
-                "  3. Select All -> Check 'Created using generative AI tools' + 'People and Property are fictional'\n"
+                "  3. Select All -> Check 'Created using generative AI tools'. Tick 'People and Property are fictional'\n"
+                "     only on files that show people or recognizable property (not on plain objects or textures)\n"
                 "     -> File type: Photos only for camera-plausible photoreal, otherwise Illustrations -> 'Submit for Review'"
             )
 
