@@ -125,8 +125,8 @@ def test_inspection_sheet_has_native_crops(tmp_path):
     data, used = auditor._prepare_inspection_bytes(p, 2)
     assert used == 2
     with Image.open(io.BytesIO(data)) as sheet:
-        assert sheet.width == 1024 + 16 + 512
-        assert sheet.height >= 1024
+        assert sheet.height == 683
+        assert sheet.width == 1024 + 12 + (683 // 2)
 
 
 # --------------------------------------------------------------------------- upload priority & events
@@ -240,6 +240,33 @@ def test_motion_qc_flags_mid_clip_jump(tmp_path):
     assert r_smooth["checked"] and r_jump["checked"]
     assert r_smooth["suspicious"] is False
     assert r_jump["suspicious"] is True
+
+
+def test_video_watermark_requires_static_multi_frame_hit(tmp_path):
+    """A transient 1-frame snowflake in a snowy forest must not trigger a video watermark reject."""
+    from PIL import Image
+    from src.pipeline.watermark_detector import detect_watermark_any
+
+    def _make_frame(path: Path, with_sparkle: bool = False):
+        arr = np.full((360, 640, 3), 25, dtype=np.uint8)
+        if with_sparkle:
+            # 4-point star in bottom-right corner
+            cx, cy = 605, 330
+            arr[cy - 10:cy + 11, cx - 2:cx + 3] = 240
+            arr[cy - 2:cy + 3, cx - 10:cx + 11] = 240
+            arr[cy - 5:cy + 6, cx - 5:cx + 6] = 240
+        Image.fromarray(arr, mode="RGB").save(path)
+
+    f1, f2, f3 = tmp_path / "f1.jpg", tmp_path / "f2.jpg", tmp_path / "f3.jpg"
+    _make_frame(f1, with_sparkle=False)
+    _make_frame(f2, with_sparkle=True)
+    _make_frame(f3, with_sparkle=False)
+    assert detect_watermark_any([f1, f2, f3]) is None
+
+    # Static watermark in >= 2 frames at the same coordinates MUST still be caught
+    _make_frame(f3, with_sparkle=True)
+    hit = detect_watermark_any([f1, f2, f3])
+    assert hit is not None and hit["found"] is True
 
 
 def test_daily_prompt_volume_aligned_with_upload_velocity():

@@ -1717,7 +1717,7 @@ class HighDemandResearcher:
                     "recognizable faces, or living/deceased artists ('in the style of ...').\n"
                     "2. ZERO BUZZWORDS/TEXT: Never use '8k', '4k', 'hd', 'photorealistic', 'hyperrealistic', "
                     "'unreal engine', 'octane render', 'masterpiece', 'award winning'. Always include 'no text, no logos, no watermarks'.\n"
-                    "3. SCENE (3:2): Authentic materials, natural daylight, 50mm lens, generous clean copy space.\n"
+                    "3. SCENE (3:2): Authentic tactile materials, natural daylight, 50mm lens at f/8 for crisp foreground-to-midground focus (no heavy shallow-DOF blur), generous clean copy space.\n"
                     "4. ISOLATED (1:1 — GOOGLE FLOW / IMAGEN 4 — ANTI-QUALITY-ISSUES HERO PNG): "
                     f"{ADOBE_HIGH_DEMAND_TRENDS_LINE} "
                     "STRICTLY MATTE, NON-REFLECTIVE, SOLID OPAQUE physical object with rich medium-to-dark color and AUTHENTIC TACTILE SURFACE TEXTURE "

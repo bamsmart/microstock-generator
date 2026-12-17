@@ -6,11 +6,10 @@
 #   2. flow_isolated_asset_*.txt            (Isolated .png -> Google Flow)
 #   3. flow_banner_background_and_etc_*.txt (Banner / Background / Overlay / Texture / Decor / Icon -> Flow)
 #   4. flow_video_asset_*.txt               (2 Best Video .mov -> Google Flow / Veo)
-# Then the Adobe Stock AI Director (Claude Opus 5.5 via Claude Code, subscription
-# only - never API billing) refines each file into *_director.txt and removes the
-# superseded original .txt. If the subscription is unavailable or the limit is
-# reached, the original files are kept.
-# Skip the director: ./Step1_Research_Prompts.command --no-director
+# Adobe Stock AI Director (Claude Opus 5.5 via Claude Code, subscription only)
+# is controlled by `director.enabled` in config.yaml (true/false).
+# Override per run: ./Step1_Research_Prompts.command --director   (force ON)
+#                   ./Step1_Research_Prompts.command --no-director (force OFF)
 # Non-interactive custom topic: ./Step1_Research_Prompts.command --topic "April Mob"
 # ==============================================================================
 
@@ -51,9 +50,9 @@ if [ "$HAS_TOPIC_FLAG" -eq 0 ] && [ -t 0 ]; then
 fi
 
 if [ "${#EXTRA_ARGS[@]}" -gt 0 ]; then
-    "$SCRIPT_DIR/run.sh" --research-all --director "${EXTRA_ARGS[@]}" "$@"
+    "$SCRIPT_DIR/run.sh" --research-all "${EXTRA_ARGS[@]}" "$@"
 else
-    "$SCRIPT_DIR/run.sh" --research-all --director "$@"
+    "$SCRIPT_DIR/run.sh" --research-all "$@"
 fi
 
 # Automatically open the newest prompt files on macOS (the *_director.txt version when present)

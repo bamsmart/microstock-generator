@@ -112,11 +112,40 @@ def detect_corner_watermark(path: Path) -> Dict[str, Any]:
     return analyze_image_rgb(rgb)
 
 
+def _boxes_match_static(b1: Optional[tuple], b2: Optional[tuple], tol_px: int = 24) -> bool:
+    """True when two corner watermark boxes sit at the same static coordinates across frames."""
+    if not b1 or not b2:
+        return False
+    cx1, cy1 = (b1[0] + b1[2]) / 2.0, (b1[1] + b1[3]) / 2.0
+    cx2, cy2 = (b2[0] + b2[2]) / 2.0, (b2[1] + b2[3]) / 2.0
+    return abs(cx1 - cx2) <= tol_px and abs(cy1 - cy2) <= tol_px
+
+
 def detect_watermark_any(paths) -> Optional[Dict[str, Any]]:
-    """First positive watermark hit across several frames (video keyframes), else None."""
-    for p in paths or []:
-        if p and Path(p).exists():
-            res = detect_corner_watermark(Path(p))
-            if res.get("found"):
-                return dict(res, frame=str(p))
+    """
+    Detect a visible generator watermark across video keyframes.
+    - For a single image path: returns the hit directly.
+    - For multiple video keyframes (>= 2): requires a static hit in at least 2 frames at the
+      same corner coordinates so transient moving objects (snowflakes, bokeh, leaves) in 1 frame
+      do not cause false-positive rejections.
+    """
+    valid = [Path(p) for p in (paths or []) if p and Path(p).exists()]
+    if not valid:
+        return None
+
+    hits = []
+    for p in valid:
+        res = detect_corner_watermark(p)
+        if res.get("found"):
+            hits.append(dict(res, frame=str(p)))
+
+    if not hits:
+        return None
+    if len(valid) == 1:
+        return hits[0]
+
+    for i in range(len(hits)):
+        for j in range(i + 1, len(hits)):
+            if _boxes_match_static(hits[i].get("box"), hits[j].get("box")):
+                return hits[i] if hits[i]["score"] >= hits[j]["score"] else hits[j]
     return None

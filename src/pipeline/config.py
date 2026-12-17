@@ -104,9 +104,9 @@ class PipelineConfig:
     srgb_enforcement: bool = True
     jpeg_quality: int = 95
     dedup_phash_threshold: int = 6
-    max_blur_effect: float = 0.40
+    max_blur_effect: float = 0.44
     max_noise_sigma: int = 12.0
-    max_halo_score: float = 0.16
+    max_halo_score: float = 0.18
     generate_qa_contact_sheet: bool = True
     portfolio_dedup_enabled: bool = True
     portfolio_dedup_threshold: int = 9
@@ -202,7 +202,8 @@ class PipelineConfig:
     market_apify_max_per_month: int = 25
 
     # Adobe Stock AI Director (Claude Code CLI, subscription-only billing)
-    director_enabled: bool = False
+    director_enabled: bool = True
+    director_sheets: List[str] = field(default_factory=lambda: ["video", "scene"])
     director_model: str = "claude-opus-5-5"
     director_timeout_sec: int = 900
     director_effort: Optional[str] = None
@@ -464,6 +465,11 @@ def load_config(config_path: Path = None) -> PipelineConfig:
 
     dir_cfg = data.get("director", {}) or {}
     cfg.director_enabled = bool(dir_cfg.get("enabled", cfg.director_enabled))
+    raw_sheets = dir_cfg.get("sheets")
+    if isinstance(raw_sheets, list) and raw_sheets:
+        cfg.director_sheets = [str(s).strip().lower() for s in raw_sheets if str(s).strip()]
+    elif isinstance(raw_sheets, str) and raw_sheets.strip():
+        cfg.director_sheets = [s.strip().lower() for s in raw_sheets.split(",") if s.strip()]
     cfg.director_model = str(dir_cfg.get("model", cfg.director_model) or cfg.director_model)
     cfg.director_timeout_sec = int(dir_cfg.get("timeout_sec", cfg.director_timeout_sec))
     cfg.director_effort = dir_cfg.get("effort", cfg.director_effort) or None

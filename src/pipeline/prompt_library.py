@@ -441,8 +441,9 @@ def build_offline_scene_prompt(subject: str, composition: str) -> str:
         )
     return (
         f"Commercial editorial photograph of a {subject}, {composition}, "
-        "soft natural window daylight, authentic surface micro-textures, realistic editorial color grading, "
-        "shot on a 50mm prime lens, balanced uncluttered composition with clear commercial utility, "
+        "soft natural window daylight, authentic tactile surface texture, realistic editorial color grading, "
+        "shot on a 50mm prime lens at f/8 for crisp foreground-to-midground focus without heavy background blur, "
+        "balanced uncluttered composition with clear commercial utility, "
         "no people, no text, no logos, no watermarks"
     )
 

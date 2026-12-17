@@ -72,9 +72,9 @@ validation:
   srgb_enforcement: true             # Ensure sRGB IEC61966-2.1 color profile
   jpeg_quality: 95                   # High quality JPEG for scenes
   dedup_phash_threshold: 6           # Hamming distance threshold for duplicate rejection
-  max_blur_effect: 0.40              # skimage.measure.blur_effect threshold (0=sharp, 1=blurry; tightened anti-Quality Issues)
+  max_blur_effect: 0.44              # skimage.measure.blur_effect threshold (0=sharp, 1=blurry; calibrated for matte cutouts)
   max_noise_sigma: 12.0              # skimage.restoration.estimate_sigma threshold
-  max_halo_score: 0.16               # Isolated PNG bright/white fringe hard-reject threshold (<=0.15 invisible on dark bg)
+  max_halo_score: 0.18               # Isolated PNG bright/white fringe hard-reject threshold (blocks 0.21+ halos, keeps clean matte <=0.16)
   generate_qa_contact_sheet: true    # Save dark-background qa_contact_sheet.jpg outside result/
   portfolio_dedup_enabled: true      # Cross-batch pHash protection (.portfolio_index.json)
   portfolio_dedup_threshold: 9       # Hamming distance <= 9 (< 10) blocked as cross-batch duplicate
@@ -133,7 +133,7 @@ free_tier:
   enable_ai_qa: true                 # Reject defective AI images before upscaling
   enable_vision_metadata: true       # Single-call Vision QC + SEO Metadata
   defer_on_vision_outage: true       # All Vision APIs rate-limited -> keep asset in raw/ for next run (never export unchecked)
-  qa_detail_crops: 2                 # 100%-zoom detail crops added to the Vision QC image (0 = off)
+  qa_detail_crops: 0                 # 0 = clean 1024px frame (halves Groq tokens & avoids composite-sheet false rejects; local Quant QC checks 100% pixels)
 
 research:
   prompts_dir: null                  # null saves to <base_dir>/prompts (default: ~/Desktop/microstock_generator/prompts)
@@ -155,7 +155,8 @@ director:
   # Never uses ANTHROPIC_API_KEY (it is stripped from the subprocess); stops if the
   # CLI is not on a claude.ai subscription login or the answer is not Opus >= 5.5.
   # Output: <file>_director.txt (replaces the original .txt once validated; on failure, original is kept).
-  enabled: false                     # true = run automatically after Step 1 (--research-all)
+  enabled: true                      # true = refine selected sheets after Step 1 (auto-skips gracefully if no Claude subscription)
+  sheets: ["video", "scene"]         # Selective highest-ROI sheets: video, scene (options: scene, isolated, design, video, or all)
   model: "claude-opus-5-5"           # minimum Opus 5.5
   timeout_sec: 900                   # per prompt file
   effort: null                       # optional: low | medium | high | xhigh | max

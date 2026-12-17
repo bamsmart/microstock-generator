@@ -71,9 +71,9 @@ validation:
   srgb_enforcement: true
   jpeg_quality: 95
   dedup_phash_threshold: 6
-  max_blur_effect: 0.40
+  max_blur_effect: 0.44
   max_noise_sigma: 12.0
-  max_halo_score: 0.16
+  max_halo_score: 0.18
   generate_qa_contact_sheet: true
   portfolio_dedup_enabled: true
   portfolio_dedup_threshold: 9
@@ -132,7 +132,7 @@ free_tier:
   enable_ai_qa: true
   enable_vision_metadata: true
   defer_on_vision_outage: true       # All Vision APIs rate-limited -> keep asset in raw/ for next run (never export unchecked)
-  qa_detail_crops: 2                 # 100%-zoom detail crops added to the Vision QC image (0 = off)
+  qa_detail_crops: 0                 # 0 = clean 1024px frame (avoids Groq 429 & composite-sheet false rejects)
 
 research:
   prompts_dir: null                  # null saves to <base_dir>/prompts (default: ~/Desktop/microstock_generator/prompts)
@@ -154,7 +154,8 @@ director:
   # Never uses ANTHROPIC_API_KEY (it is stripped from the subprocess); stops if the
   # CLI is not on a claude.ai subscription login or the answer is not Opus >= 5.5.
   # Output: <file>_director.txt (replaces the original .txt once validated; on failure, original is kept).
-  enabled: false                     # true = run automatically after Step 1 (--research-all)
+  enabled: true                      # true = refine selected sheets after Step 1 (auto-skips gracefully if no Claude subscription)
+  sheets: ["video", "scene"]         # Selective highest-ROI sheets: video, scene (options: scene, isolated, design, video, or all)
   model: "claude-opus-5-5"           # minimum Opus 5.5
   timeout_sec: 900                   # per prompt file
   effort: null                       # optional: low | medium | high | xhigh | max

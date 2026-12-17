@@ -139,7 +139,7 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             launchers = [
                 (
                     base_dir / "Step1_Research_Prompts.bat",
-                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --research-all --director %*\n',
+                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --research-all %*\n',
                     False,
                 ),
                 (
@@ -157,7 +157,7 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
             launchers = [
                 (
                     base_dir / "Step1_Research_Prompts.sh",
-                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research-all --director "$@"\n',
+                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research-all "$@"\n',
                     True,
                 ),
                 (
@@ -1202,11 +1202,27 @@ def main():
         )
         use_director = config.director_enabled if args.director is None else args.director
         if use_director:
-            files = [
-                Path(result[k]) for k in ("scene_txt_path", "isolated_txt_path", "video_txt_path", "design_txt_path")
-                if result.get(k)
+            sheet_map = {
+                "scene": "scene_txt_path",
+                "isolated": "isolated_txt_path",
+                "video": "video_txt_path",
+                "design": "design_txt_path",
+            }
+            wanted_sheets = [
+                str(s).strip().lower()
+                for s in (getattr(config, "director_sheets", None) or ["video", "scene"])
+                if str(s).strip()
             ]
-            run_director_step(config, files)
+            if "all" in wanted_sheets:
+                selected_keys = list(sheet_map.values())
+            else:
+                selected_keys = [sheet_map[s] for s in wanted_sheets if s in sheet_map]
+            files = [Path(result[k]) for k in selected_keys if result.get(k)]
+            if files:
+                try:
+                    run_director_step(config, files)
+                except Exception as exc:
+                    print(f"⚠️  AI Director skipped ({exc}) — keeping original prompt files as-is.")
         return
 
     if args.research:

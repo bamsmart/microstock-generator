@@ -101,12 +101,16 @@ class VisionQAAuditor:
             buf = io.BytesIO()
             thumb.save(buf, format="JPEG", quality=85)
             return buf.getvalue(), 0
-        tile = 512
-        height = max(thumb.height, tile * len(boxes))
-        sheet = Image.new("RGB", (thumb.width + 16 + tile, height), (32, 32, 32))
+        # Keep composite height equal to thumb.height so landscape 3:2 images never get a
+        # solid black dead-space block at the bottom (which free Vision models misread as corruption).
+        tile = max(256, thumb.height // len(boxes))
+        height = thumb.height
+        sheet = Image.new("RGB", (thumb.width + 12 + tile, height), (32, 32, 32))
         sheet.paste(thumb, (0, 0))
         for i, box in enumerate(boxes):
-            sheet.paste(full.crop(box), (thumb.width + 16, i * tile))
+            crop = full.crop(box).resize((tile, tile), Image.Resampling.LANCZOS)
+            y_pos = min(i * tile, max(0, height - tile))
+            sheet.paste(crop, (thumb.width + 12, y_pos))
         buf = io.BytesIO()
         sheet.save(buf, format="JPEG", quality=88)
         return buf.getvalue(), len(boxes)

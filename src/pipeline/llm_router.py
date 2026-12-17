@@ -276,7 +276,10 @@ class FreeTierLLMRouter:
             payload["response_format"] = {"type": "json_object"}
 
         data = self._http_post_json(endpoint, payload, headers)
-        return data["choices"][0]["message"]["content"]
+        content = (data.get("choices") or [{}])[0].get("message", {}).get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Empty or null content in OpenAI-compatible response")
+        return content
 
     def _call_openai_compat_candidates(
         self,

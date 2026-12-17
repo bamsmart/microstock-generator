@@ -80,6 +80,22 @@ def compute_laplacian_sharpness(rgb_arr: np.ndarray, asset_type: str = "scene") 
                 act_var = float(lap[active_band].var())
                 return round(max(full_var, act_var), 2)
 
+        # Commercial copy-space scenes & banners intentionally leave 40-65% smooth empty space.
+        # Measure focal-region sharpness via median of the top-4 sharpest tiles in a 4x4 grid
+        # so a crisp subject with clean copy space is not falsely flagged as blurry, while
+        # globally blurry/out-of-focus images still fail across all tiles.
+        gh, gw = lap.shape
+        if gh >= 128 and gw >= 128:
+            th, tw = gh // 4, gw // 4
+            tile_vars = [
+                float(lap[r * th:(r + 1) * th, c * tw:(c + 1) * tw].var())
+                for r in range(4)
+                for c in range(4)
+            ]
+            tile_vars.sort(reverse=True)
+            focal_var = float(np.median(tile_vars[:4]))
+            return round(max(full_var, focal_var), 2)
+
     return round(full_var, 2)
 
 
