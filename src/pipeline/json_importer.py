@@ -359,12 +359,12 @@ def import_json_batch(
         history.save()
 
         if iso_items:
-            iso_txt = prompts_dir / f"prompts_isolated_png_{slug}_{ts_file}.txt"
+            iso_txt = prompts_dir / f"flow_isolated_asset_{slug}_{ts_file}.txt"
             _write_txt_pack(iso_txt, iso_items, "isolated", batch_theme, slug, ts_human, len(history.entries))
             out_files["isolated_txt"] = str(iso_txt)
 
         if scene_items:
-            scene_txt = prompts_dir / f"prompts_scene_jpg_{slug}_{ts_file}.txt"
+            scene_txt = prompts_dir / f"gemini_illustration_asset_{slug}_{ts_file}.txt"
             _write_txt_pack(scene_txt, scene_items, "scene", batch_theme, slug, ts_human, len(history.entries))
             out_files["scene_txt"] = str(scene_txt)
 

@@ -41,6 +41,10 @@ GENERATED_BATCH_FILES: Tuple[str, ...] = (
 
 GENERATED_PROMPT_PATTERNS: Tuple[str, ...] = (
     "prompts_*.txt",
+    "gemini_illustration_asset_*.txt",
+    "flow_isolated_asset_*.txt",
+    "flow_banner_background_and_etc_*.txt",
+    "flow_video_asset_*.txt",
     "prompts_*.json",
     "prompt_history.json",
     "video_prompt_history.json",

@@ -72,9 +72,9 @@ validation:
   srgb_enforcement: true             # Ensure sRGB IEC61966-2.1 color profile
   jpeg_quality: 95                   # High quality JPEG for scenes
   dedup_phash_threshold: 6           # Hamming distance threshold for duplicate rejection
-  max_blur_effect: 0.45              # skimage.measure.blur_effect threshold (0=sharp, 1=blurry)
+  max_blur_effect: 0.40              # skimage.measure.blur_effect threshold (0=sharp, 1=blurry; tightened anti-Quality Issues)
   max_noise_sigma: 12.0              # skimage.restoration.estimate_sigma threshold
-  max_halo_score: 0.25               # Isolated PNG bright/white fringe detector hard-reject threshold
+  max_halo_score: 0.16               # Isolated PNG bright/white fringe hard-reject threshold (<=0.15 invisible on dark bg)
   generate_qa_contact_sheet: true    # Save dark-background qa_contact_sheet.jpg outside result/
   portfolio_dedup_enabled: true      # Cross-batch pHash protection (.portfolio_index.json)
   portfolio_dedup_threshold: 9       # Hamming distance <= 9 (< 10) blocked as cross-batch duplicate
@@ -141,8 +141,9 @@ research:
   horizon_min_days: 90               # 3 months ahead buyer-demand window start
   horizon_max_days: 120              # 4 months ahead buyer-demand window end
   history_retention_days: 120        # Rolling anti-repeat memory for daily generation
-  events_per_day: 2                  # 2 distinct Global Events/day x (2 Scene + 2 Isolated + 2 Video + 2 Design) = 16 prompts/day (aligned with 5 uploads/day)
-  prompts_per_type_per_event: 2      # 2 Scene + 2 Isolated + 2 Flow Video per Global Event
+  events_per_day: 2                  # 2 distinct Global Events/day x (2 Scene + 2 Isolated + 2 Design) + 2 best Flow Video prompts/run
+  prompts_per_type_per_event: 2      # 2 Scene + 2 Isolated per Global Event
+  video_prompts_total: 2             # Total best Flow Video prompts per run (2 best only)
   design_assets_per_event: 2         # 2 rotating Design Assets per Global Event (0 = off)
   event_cooldown_days: 45            # Days before a Global Event can rotate back in
   event_horizon_min_days: 45         # Forward window start for Global Event rotation

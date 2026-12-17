@@ -323,7 +323,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         "isolated_seeds": [
             "ornate brushed brass Moroccan fanoos lantern with solid matte panels",
             "polished solid gold crescent moon sculptural ornament on a flat base",
-            "matte terracotta ceramic bowl neatly filled with glossy brown medjool dates",
+            "matte terracotta ceramic bowl neatly filled with natural dark brown medjool dates",
         ],
         "video_seeds": [
             _vid("seasonal_video", "16:9", "Ultra-slow smooth push-in", "Normal (Hero / Background)",
@@ -1001,7 +1001,7 @@ GLOBAL_EVENTS_CATALOG: List[Dict[str, Any]] = [
         "isolated_seeds": [
             "stack of three hardcover notebooks in navy, mustard and forest green",
             "matte mustard yellow canvas school backpack with tan leather base",
-            "ripe glossy red apple with a single crisp green stem leaf",
+            "ripe matte deep crimson red apple with a single crisp green stem leaf",
         ],
         "video_seeds": [
             _vid("podium_video", "16:9", "Locked-off tripod, moving sunlight", "Normal (Product Stage)",
@@ -1600,9 +1600,9 @@ def _custom_niche_event(niche_focus: str, ref_today: date) -> Dict[str, Any]:
             f"architectural plaster studio backdrop highlighting {clean_name} with generous copy space",
         ],
         "isolated_seeds": [
-            f"matte ceramic decorative centerpiece inspired by {clean_name}",
-            f"3D matte clay minimalist emblem representing {clean_name}",
-            f"handcrafted brass and wood desk ornament themed around {clean_name}",
+            f"unglazed matte terracotta decorative vessel inspired by {clean_name} with authentic tactile clay grain",
+            f"carved walnut wood sculptural ornament representing {clean_name} with visible natural wood grain",
+            f"stitched matte saddle-leather and stoneware desk object themed around {clean_name}",
         ],
         "video_seeds": [
             _vid("seasonal_video", "16:9", "Ultra-slow smooth forward dolly", "Normal (Hero / Background)",
@@ -1673,16 +1673,21 @@ def select_daily_global_events(
         nd = next_event_date(spec, window_start)
         return nd is not None and nd <= window_end
 
-    # Handle explicit niche focus (e.g. "Lunar Chinese New Year 2027")
+    # Handle explicit niche focus (e.g. "Lunar Chinese New Year 2027", "April Mob")
     if niche_focus and niche_focus.strip():
         nf_low = niche_focus.strip().lower()
+        generic_tokens = {"day", "new", "year", "the", "for", "and", "with", "asset", "assets", "theme"}
         nf_tokens = [t for t in re.findall(r"[a-z0-9]+", nf_low) if len(t) >= 3 and not t.isdigit()]
+        meaningful_tokens = [t for t in nf_tokens if t not in generic_tokens] or nf_tokens
+        min_hits = max(1, (len(meaningful_tokens) + 1) // 2)
         scored: List[tuple] = []
         for spec in GLOBAL_EVENTS_CATALOG:
-            hay = f"{spec['event_id']} {spec['name_tpl']} {spec['category']} {spec['buyer']} {' '.join(spec['scene_seeds'])}".lower()
-            hits = sum(1 for t in nf_tokens if t in hay)
-            if hits > 0:
-                scored.append((hits, spec))
+            title_hay = f"{spec['event_id']} {spec['name_tpl']}".lower()
+            full_hay = f"{title_hay} {spec['category']} {spec['buyer']} {' '.join(spec['scene_seeds'])}".lower()
+            title_hits = sum(1 for t in meaningful_tokens if t in title_hay)
+            full_hits = sum(1 for t in meaningful_tokens if t in full_hay)
+            if title_hits >= min_hits or (len(meaningful_tokens) == 1 and full_hits >= 1):
+                scored.append((title_hits * 10 + full_hits, spec))
         scored.sort(key=lambda x: x[0], reverse=True)
 
         selected: List[Dict[str, Any]] = []

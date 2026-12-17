@@ -104,9 +104,9 @@ class PipelineConfig:
     srgb_enforcement: bool = True
     jpeg_quality: int = 95
     dedup_phash_threshold: int = 6
-    max_blur_effect: float = 0.45
+    max_blur_effect: float = 0.40
     max_noise_sigma: int = 12.0
-    max_halo_score: float = 0.28
+    max_halo_score: float = 0.16
     generate_qa_contact_sheet: bool = True
     portfolio_dedup_enabled: bool = True
     portfolio_dedup_threshold: int = 9
@@ -175,6 +175,7 @@ class PipelineConfig:
     research_history_days: int = 120
     research_events_per_day: int = 2
     research_prompts_per_type: int = 2
+    research_video_prompts_total: int = 2
     research_design_per_event: int = 2
     research_event_cooldown_days: int = 45
     research_event_horizon_min_days: int = 45
@@ -435,6 +436,7 @@ def load_config(config_path: Path = None) -> PipelineConfig:
     cfg.research_history_days = int(res_cfg.get("history_retention_days", cfg.research_history_days))
     cfg.research_events_per_day = int(res_cfg.get("events_per_day", cfg.research_events_per_day))
     cfg.research_prompts_per_type = int(res_cfg.get("prompts_per_type_per_event", cfg.research_prompts_per_type))
+    cfg.research_video_prompts_total = int(res_cfg.get("video_prompts_total", cfg.research_video_prompts_total))
     cfg.research_design_per_event = int(res_cfg.get("design_assets_per_event", cfg.research_design_per_event))
     cfg.research_event_cooldown_days = int(res_cfg.get("event_cooldown_days", cfg.research_event_cooldown_days))
     cfg.research_event_horizon_min_days = int(res_cfg.get("event_horizon_min_days", cfg.research_event_horizon_min_days))

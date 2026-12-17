@@ -114,6 +114,21 @@ For EACH prompt entry, improve:
    dense confetti/glitter or fine fibres, which AI renders as smeared mush.
    In NEGATIVE PROMPT include: oversharpened, over-processed, plastic CGI render, waxy
    smeared texture, blown highlights, noise, jpeg artifacts.
+5b. ISOLATED PNG ANTI-"QUALITY ISSUES" RULES (CRITICAL — #1 cause of rejects):
+   - NEVER use reflective, metallic, satin-brushed, polished brass/gold/silver/chrome,
+     or glossy/lacquered surfaces on #FFFFFF — they catch bright white rim reflections
+     that cause white cutout halos (halo > 0.20) and Adobe Quality Issues rejects.
+     If an entry uses satin brass, polished gold, chrome, or glossy surfaces, REWRITE
+     the material to a rich MATTE non-reflective tactile material (unglazed terracotta,
+     matte stoneware, carved walnut/oak wood with visible grain, matte stitched leather,
+     matte woven fabric, matte anodized dark slate, or natural organic botanicals/food).
+   - NEVER make isolated objects featureless smooth airbrushed blobs ("smooth rounded
+     clay", "plain block") — they render soft/CGI at 100% zoom. Always include authentic
+     macroscopic natural surface texture (wood grain, clay tooth, leather stitching,
+     organic skin/veins) lit with directional soft 45-degree studio key light so edges
+     and surface grain are crisp at 100% zoom.
+   - Always frame the subject to fill 75-80% of the square 1:1 canvas (clean 10%
+     pure #FFFFFF margin on all sides) so native 2K pixels stay dense after cutout.
 6. TITLE & KEYWORD QUALITY - if an entry has a title-like line, KEYWORD HINTS
    or similar metadata, make it buyer-search oriented: title under 70 chars
    of plain descriptive English (no keyword stuffing, no brand names),
@@ -128,8 +143,10 @@ For EACH prompt entry, improve:
    pages, keyboards, close-up hands, or anything that causes rendered numbers
    or letters (garbled digits fail OCR & Adobe QC). Rewrite any such video
    entry into purely visual, text-free, number-free continuous motion (locked
-   tripod, ultra-slow dolly or glide, no cuts, no morphing, and always end with
-   "no text, no numbers, no digits, no labels, no logos, no watermarks").
+   tripod, ultra-slow dolly or glide, continuous uninterrupted calm pacing from
+   start to finish, no cuts, no abrupt ending, no fade-out, no morphing — never
+   write duration numbers like '5s' or '8 seconds' in the prompt — and always end
+   with "no text, no numbers, no digits, no labels, no logos, no watermarks").
 
 STRICT OUTPUT RULES (the file is parsed by software):
 - Return ONLY the full refined sheet as plain text. No markdown fences, no

@@ -8,7 +8,7 @@
 
 A **$0 / Free-Tier Hybrid Microstock Automation Pipeline (v3.3)** covering **high-demand seasonal research**, **tool-separated prompt generation**, **Quantitative QC + ORB visual clustering**, **Free-Tier Vision QC & 3-tier Adobe Stock SEO metadata**, **pre-upscale sharpening + 4x AI super-resolution**, **enclosed-window & anti-halo transparent cutouts**, **FFmpeg ProRes `.mov` / H.264 video preparation**, **XMP/IPTC & CSV export**, and **staggered SFTP upload**.
 
-> 💡 **1-Click Hybrid Workflow (3 Launchers):** Double-click `Step1_Research_Prompts.command` to export **4 separate `.txt` files** (Gemini Scene `.jpg`, Google Flow Isolated `.png`, Google Flow Video `.mov`, Design Assets) and refine them with **Adobe Stock AI Director (Claude Opus 5.5)** into `*_director.txt` → drop raw assets into `<batch>/raw/` → double-click `Step2_Process_And_Metadata.command` → upload `result/` + `adobe_stock_metadata.csv` manually or via `Step3_Upload_SFTP.command` (`--staggered`, max `5/day`). Run `./run.sh --report` anytime for offline portfolio analytics.
+> 💡 **1-Click Hybrid Workflow (3 Clean Desktop Launchers):** Double-click `Step1_Research_Prompts.command` (enter a custom topic like `Chinese Lunar New Year` / `April Mob` or press Enter for default daily events) to export **4 tool-specific `.txt` files** (`gemini_illustration_asset_*`, `flow_isolated_asset_*`, `flow_banner_background_and_etc_*`, and **2 best** `flow_video_asset_*`) refined with **Adobe Stock AI Director (Claude Opus 5.5)** into `*_director.txt` → drop raw assets into `<batch>/raw/` → double-click `Step2_Process_And_Metadata.command` → upload `result/` + `adobe_stock_metadata.csv` manually or via `Step3_Upload_SFTP.command` (`--staggered`, max `5/day`). Run `./run.sh --report` anytime for offline portfolio analytics.
 
 ---
 
@@ -47,7 +47,7 @@ Rather than generating random AI visuals and hoping they survive moderation, the
 
 ```mermaid
 flowchart TD
-    S1["Step 1: Step1_Research_Prompts.command<br>43 Global Events H-45..H-150 + Market Signals + AI Director (Opus 5.5)"] --> P1["prompts/: 4 Separate .txt Files (*_director.txt) + .json<br>prompts_scene_jpg_*_director.txt (Gemini 3:2)<br>prompts_isolated_png_*_director.txt (Google Flow 1:1)<br>prompts_design_assets_*_director.txt (Overlay/Texture/Banner/Icon)<br>prompts_video_mov_*_director.txt (Google Flow .mov, QA-Safe)"]
+    S1["Step 1: Step1_Research_Prompts.command<br>Custom Topic Prompt or 43 Global Events H-45..H-150 + AI Director (Opus 5.5)"] --> P1["prompts/: 4 Separate .txt Files (*_director.txt) + .json<br>gemini_illustration_asset_*_director.txt (Gemini 3:2)<br>flow_isolated_asset_*_director.txt (Google Flow 1:1, Matte Tactile)<br>flow_banner_background_and_etc_*_director.txt (Banner/Bg/Overlay/Texture/Icon)<br>flow_video_asset_*_director.txt (Google Flow .mov, 2 Best QA-Safe)"]
     P1 --> S2["Manual Generate & Drop<br>Save raw 2K/4K .jpg/.png & 1080p/4K .mp4/.mov into <batch>/raw/"]
 
     S2 --> IMG["Images Pipeline (Step 2)"]
@@ -59,7 +59,7 @@ flowchart TD
     ORB --> V["[2/5] Free-Tier 100%-Zoom Vision QC + 3-Tier SEO<br>Thumbnail + 2x 100% Detail Crops + Fail-Closed Deferral -> rejected_ai_qa/"]
     V --> U["[3/5] Pre-Upscale USM (<300) + Adaptive Upscayl<br>2x when 2x clears 4 MP, 4x only below ~1 MP, Skips >= 4 MP"]
     U --> PP["[4/5] Border-Connected White Matte (>244 -> #FFFFFF)<br>BiRefNet/PyMatting PNG (feather 0.5) or sRGB 95% JPEG | Lanczos <= 20 MP"]
-    PP --> QA["[5/5] Hard-Reject IQA + Photos/Illustrations Audit + XMP/CSV<br>blur<=0.45, noise<=12, halo<=0.25, max 49 kw -> rejected_qa/"]
+    PP --> QA["[5/5] Hard-Reject IQA + Photos/Illustrations Audit + XMP/CSV<br>blur<=0.40, noise<=12, halo<=0.16, max 49 kw -> rejected_qa/"]
 
     VID --> VP["5-60s & 1080p/4K Preflight + 5s OCR/Watermark + Motion QC<br>FFmpeg -an + Lossless Remux or H.264 20M/45M .mp4 (default)"]
 
@@ -73,12 +73,12 @@ flowchart TD
 
 ## Core v3.3 Capabilities
 
-- **4-File Tool-Specific Step 1 Prompts + AI Director (`--research-all --director` & `--import-json`):** Prioritizes **Gemini (`gemini-3.5-flash-lite`)** to rotate **43 Global Commercial Events** (`event_history.json` 45-day cooldown) across the **H-45..H-150 buyer window**, filters non-commercial sports/news noise from **Google Trends RSS**, marries **Adobe Creative Trends (2026/2027)** with **Winner-Driven Cohesive PNG Sets** (dark/jewel-tone ornate craft hero props across distinct subjects), auto-upgrades isolated prompts to v3.3 anti-vignette rules (`prompt_validation_log.jsonl`), and writes **4 separate `.txt` files**:
-  - `prompts_scene_jpg_<ts>.txt` — **Gemini** Scene photography (`3:2`, `.jpg` output).
-  - `prompts_isolated_png_<ts>.txt` — **Google Flow** Isolated flat digital `#FFFFFF` cutouts (`1:1`, `.png` output, richly colored opaque tactile subjects, zero `"softbox"`/`"studio sweep"`).
-  - `prompts_design_assets_<ts>.txt` — **Design Assets** (Screen-blend Overlays on `#000000`, Seamless Textures, Banners, Decor PNGs, and Icons).
-  - `prompts_video_mov_<ts>.txt` — **Google Flow (Veo)** AI motion clips (`16:9` / `9:16`, `.mov`/`.mp4` output) protected by **4-layer pre-generation QA guards** (`assess_video_qa_risk` + `lint_video_prompt` + LLM rules + AI Director brief) that block chart/dashboard/UI/number/hand/whip-pan triggers *before* spending 24 Flow credits.
-  - **Adobe Stock AI Director (Claude Opus >= 5.5, Subscription-Only):** `Step1_Research_Prompts.command` runs `--director` via the local `claude -p` CLI using a `claude.ai` subscription (stripping `ANTHROPIC_API_KEY` and cloud billing env vars), refines **all 4 sheets including `prompts_video_mov_*.txt`** (`PROMPT (COPY BELOW):` and `PROMPT (COPY TO GOOGLE FLOW):`), validates locked IDs/filenames, writes `*_director.txt`, and removes the superseded raw `.txt`.
+- **4-File Tool-Specific Step 1 Prompts + Interactive Custom Topic + AI Director (`--research-all --director` & `--import-json`):** Double-clicking `Step1_Research_Prompts.command` prompts for an optional **custom topic** (e.g. `Chinese Lunar New Year`, `April Mob`) or defaults to **43 Global Commercial Events** (`event_history.json` 45-day cooldown, H-45..H-150 window), filters non-commercial sports/news noise from **Google Trends RSS**, enforces **anti-"Quality Issues" matte tactile isolated rules** (blocking reflective/metallic/glossy rim-halo traps and featureless CGI blobs), and writes **4 separate `.txt` files**:
+  - `gemini_illustration_asset_<ts>.txt` — **Gemini** Scene & editorial photography (`3:2`, `.jpg` output).
+  - `flow_isolated_asset_<ts>.txt` — **Google Flow** Isolated flat digital `#FFFFFF` cutouts (`1:1`, `.png` output, strictly matte non-reflective tactile subjects with 45° directional studio key light, 90mm macro f/11, 75–80% frame fill, zero `"softbox"`/`"studio sweep"`).
+  - `flow_banner_background_and_etc_<ts>.txt` — **Google Flow** Design Assets (Screen-blend Overlays on `#000000`, Seamless Textures, Banners, Decor PNGs, and Icons).
+  - `flow_video_asset_<ts>.txt` — **Google Flow (Veo)** **2 best** AI motion clips per run (`video_prompts_total: 2`, `16:9` / `9:16`, `.mov`/`.mp4` output) protected by **4-layer pre-generation QA guards** (`assess_video_qa_risk` + `lint_video_prompt` + LLM rules + AI Director brief) that block chart/dashboard/UI/number/hand/whip-pan triggers *before* spending Flow credits.
+  - **Adobe Stock AI Director (Claude Opus >= 5.5, Subscription-Only):** `Step1_Research_Prompts.command` runs `--director` via the local `claude -p` CLI using a `claude.ai` subscription (stripping `ANTHROPIC_API_KEY` and cloud billing env vars), refines **all 4 sheets including `flow_video_asset_*.txt`** (`PROMPT (COPY BELOW):` and `PROMPT (COPY TO GOOGLE FLOW):`), rewrites reflective/glossy isolated materials to matte tactile materials, validates locked IDs/filenames, writes `*_director.txt`, and removes the superseded raw `.txt`.
 - **Anti-Similar-Content Defense (Global pHash + ORB Clustering + Auto-Diversified SEO + OpenCLIP):** Checks within-batch pHash (`<= 6`), cross-batch `.portfolio_index.json` pHash (`<= 9`, rejecting Hamming distance `< 10`), ORB + Lowe ratio visual clustering (**Max 3 variations per concept**, **Min 4 distinct concepts per batch**, `enforce_batch_diversity: true`), **auto-diversifies keywords** when portfolio overlap exceeds `65%` (promoting unique tags to top-10 slots before XMP/CSV export), and supports optional OpenCLIP `ViT-B-32` cosine similarity (`>= 0.92`).
 - **Pre-LLM Smart Quantitative QC, Strict 100%-Zoom Vision QC, Watermark Gate & Fail-Closed Outage Guard:** Measures border-adaptive isolated foreground sharpness & dark-canvas (`#000000`) overlay active-pixel sharpness (`Laplacian >= 100.0`, with smooth minimalist surface handoff to Vision QC when `40 <= lap < 100` & `blur_effect <= 0.38`), `#FFFFFF` floor uniformity (`std < 14.0`, `mean >= 235`) & high-frequency noise (`var < 5.0`), 3px outer-contour halo intensity (`< 0.15`), and ICC presence before Vision QC; checks bottom-right **Gemini/Flow sparkle watermarks** (`watermark_detector.py`, ignoring starfields); builds a composite inspection sheet combining the 1024px thumbnail with **2 native 100%-zoom detail crops** (`qa_detail_crops: 2`); **defers assets in `raw/`** instead of passing them unchecked when Vision APIs hit rate limits (`defer_on_vision_outage: true`); injects Step-1 matched theme/buyer context + quant metrics into **strict Vision QC** (`passed` requires `score >= 0.78` and `0 detected_issues`, strips `"white background"` from transparent PNG titles/keywords); applies gentle Unsharp Mask (`radius=1.0`, `amount=0.5`) when `Laplacian < 300.0`; and **hard-rejects** final outputs failing `blur_effect > 0.45`, `noise_sigma > 12.0`, or `halo_score > 0.25`.
 - **Border-Connected Anti-Halo Matting, Enclosed-Window Punching & 16–20 MP Supersampling:** Flattens only **border-connected exterior** near-white pixels (`RGB > 244 -> #FFFFFF`, preserving interior specular highlights) prior to BiRefNet-Lite + Guided Filter + enclosed `#FFFFFF` window/sliver punching + Color-Projection Matting + background-aware `fill_interior_pinholes` + configurable `feather_radius` (`0.5` crisp hard-edge) + PyMatting `estimate_foreground_ml` (MIT), skips Upscayl when raw inputs are already `>= 12 MP`, caps output at `<= 20 MP` via Lanczos, and exports sRGB `IEC61966-2.1` assets + pure-Python lossless Adobe XMP/EXIF.
@@ -102,15 +102,17 @@ flowchart TD
 3. **FFmpeg** (required for Video processing): `brew install ffmpeg` (macOS) / `winget install Gyan.FFmpeg` (Windows) / `sudo apt install ffmpeg` (Linux).
 4. *(Optional)* **ExifTool**: `brew install exiftool`.
 
-### 1-Click Launchers (Repo Root & Auto-Synced Desktop Shortcuts)
+### 1-Click Launchers (Strictly 3 Step Launchers on Desktop)
+
+Only the **3 canonical step launchers** are synced to `~/Desktop/microstock_generator/` (all other utility launchers like `Reset_Generated_Files.command` and `run.command` stay in the repo root only):
 
 | Step | Launcher | Action |
 |---|---|---|
-| **Step 1** | `Step1_Research_Prompts.command` | Generates **4 separate `.txt` files** (`scene_jpg`, `isolated_png`, `design_assets`, `video_mov`) + `prompts_*.json` and refines them with **AI Director (Claude Opus 5.5)** into `*_director.txt` (`--no-director` to skip). |
-| *(Manual)* | *Generate & Drop Raw* | Generate Scene in Gemini (`3:2`), Isolated & Video (`16:9` / `9:16`, 8s, upscale 720p→1080p/4K in Flow) and drop raw files into `<batch>/raw/`. |
+| **Step 1** | `Step1_Research_Prompts.command` | Prompts for an optional custom topic (e.g. `Chinese Lunar New Year`, `April Mob`) or Enter for default rotation → generates **4 separate `.txt` files** (`gemini_illustration_asset_*`, `flow_isolated_asset_*`, `flow_banner_background_and_etc_*`, and **2 best** `flow_video_asset_*`) + `prompts_*.json` refined with **AI Director (Claude Opus 5.5)** (`--no-director` to skip). |
+| *(Manual)* | *Generate & Drop Raw* | Generate Illustration/Scene in Gemini (`3:2`), Isolated & Banner/Bg & Video (`16:9` / `9:16`, 8s, upscale 720p→1080p/4K in Flow) and drop raw files into `<batch>/raw/`. |
 | **Step 2** | `Step2_Process_And_Metadata.command` | Runs unified Image + Video QC, dedup, ORB clustering, Upscayl/PyMatting/FFmpeg processing, CSV/XMP embedding, and opens Dark-BG QA contact sheets (`caffeinate -i`). |
 | **Step 3** | `Step3_Upload_SFTP.command` | *(Optional)* Pushes pending `result/` files to Adobe Stock SFTP when SFTP is unlocked (otherwise drag & drop + **Upload CSV** in browser). |
-| **Reset** | `Reset_Generated_Files.command` | Previews & clears generated artifacts (`upscaled/`, `result/`, `rejected_*`, QA sheets, caches, `prompts/`, run logs) with `y/N` confirmation (`raw/` kept unless `--include-raw`). |
+| **Reset** *(Repo Root Only)* | `Reset_Generated_Files.command` | Previews & clears generated artifacts (`upscaled/`, `result/`, `rejected_*`, QA sheets, caches, `prompts/`, run logs) with `y/N` confirmation (`raw/` kept unless `--include-raw`). |
 
 > 🪟 **Windows / Linux:** Run `run.bat` (Windows) or `./run.sh` (Linux/macOS). Launchers auto-create and self-heal `.venv`.
 
@@ -146,10 +148,10 @@ Set any available free keys in `.env` (**Text & Vision chain:** Gemini `gemini-3
 ├── .portfolio_index.json                 # Cross-batch pHash + OpenCLIP + Keyword index
 ├── .upload_schedule_state.json           # Staggered 24h SFTP upload quota state
 ├── prompts/
-│   ├── prompts_scene_jpg_<ts>_director.txt     # Scene (.jpg) prompts for Gemini (3:2)
-│   ├── prompts_isolated_png_<ts>_director.txt  # Isolated (.png) prompts for Google Flow (1:1)
-│   ├── prompts_design_assets_<ts>_director.txt # Overlay/Texture/Banner/Decor/Icon prompts
-│   ├── prompts_video_mov_<ts>.txt              # Video (.mov) prompts for Google Flow (Veo)
+│   ├── gemini_illustration_asset_<ts>_director.txt      # Scene / Illustration (.jpg) prompts for Gemini (3:2)
+│   ├── flow_isolated_asset_<ts>_director.txt            # Matte Isolated (.png) prompts for Google Flow (1:1)
+│   ├── flow_banner_background_and_etc_<ts>_director.txt # Banner/Bg/Overlay/Texture/Decor/Icon prompts (Flow)
+│   ├── flow_video_asset_<ts>_director.txt               # 2 Best Video (.mov) prompts for Google Flow (Veo)
 │   ├── prompts_<ts>.json                 # Unified structured manifest for Step 2 auto-naming
 │   ├── prompt_validation_log.jsonl       # Automated prompt QC audit trail
 │   ├── event_history.json                # 45-day Global Event cooldown memory
@@ -189,8 +191,9 @@ Run reports are stored in `logs/run_<mode>_YYYY-MM-DD_HHMMSS.txt` with secrets a
 ./run.sh --research-all --no-market-signals     # Run research without calling market signal APIs
 ./run.sh --research-all --market-provider pixabay # Force specific market signal provider
 ./run.sh --research-all --events 3 --per-type 3 --design 5 # Custom event/prompt/design counts
-./run.sh --research-all --niche "Ramadan"       # Spotlight 1 event
-./run.sh --director-files prompts/prompts_*.txt # Run AI Director only on existing .txt files
+./run.sh --research-all --topic "April Mob"     # Custom topic across all 4 asset files (alias: --niche)
+./run.sh --research-all --video-count 2         # Override total best video prompts (default: 2)
+./run.sh --director-files prompts/*_asset_*.txt # Run AI Director only on existing .txt files
 ./run.sh --validate-prompts                     # Audit latest prompts_*.json compliance
 ./run.sh --import-json batch.json --batch-slug cny_2027 --theme "Chinese New Year 2027"
 ./run.sh --research --count 12 --niche "Coffee" # Image-only pack (~67% Isolated PNG / 33% Scene)
@@ -266,9 +269,9 @@ validation:
   dedup_phash_threshold: 6           # Within-batch duplicate threshold
   portfolio_dedup_threshold: 9       # Cross-batch pHash threshold (reject distance < 10)
   max_keyword_overlap_ratio: 0.65    # Auto-diversify keywords when overlap >= 65%
-  max_blur_effect: 0.45              # Hard-reject blurry outputs when quant QC enabled
+  max_blur_effect: 0.40              # Hard-reject blurry outputs when quant QC enabled
   max_noise_sigma: 12.0              # Hard-reject noisy outputs when quant QC enabled
-  max_halo_score: 0.25               # Hard-reject cutout edge halo > 0.25
+  max_halo_score: 0.16               # Hard-reject cutout edge halo > 0.16 (anti-Quality Issues)
   enable_quantitative_qc: true       # Border-adaptive Laplacian>=100, Dark-Overlay ROI, WhiteBG std<14 / var<5, Halo<0.15, ICC
   quant_max_white_bg_std: 14.0       # Isolated white background max std dev (tolerates subtle studio shadows removed by BiRefNet)
   text_detection_enabled: true       # Local OCR gate (Apple Vision / Tesseract; skipped if neither)
@@ -289,8 +292,9 @@ metadata:
   max_keywords: 49                   # Adobe Stock hard limit
 
 research:
-  events_per_day: 2                  # 2 events x (2 Scene + 2 Isolated + 2 Video + 2 Design) = 16 prompts/day
+  events_per_day: 2                  # 2 events x (2 Illustration + 2 Isolated + 2 Banner/Bg/Etc) + 2 Best Video = 14 prompts/day
   prompts_per_type_per_event: 2
+  video_prompts_total: 2             # Total best Flow Video prompts per run (2 best only)
   design_assets_per_event: 2         # 2 rotating Design Assets per event (aligned with 5 uploads/day)
 
 market_signals:

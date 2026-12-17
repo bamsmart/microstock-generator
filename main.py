@@ -106,7 +106,7 @@ def get_available_input_folders(base_dir: Path):
 
 
 def ensure_desktop_launchers(base_dir: Path, project_root: Path):
-    """Generates 1-click execution shortcuts inside the default desktop working directory."""
+    """Generates ONLY the 3 canonical step 1-click shortcuts inside the desktop working directory."""
     desktop = Path.home() / "Desktop"
     try:
         resolved_base = base_dir.resolve()
@@ -117,43 +117,8 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
 
         base_dir.mkdir(parents=True, exist_ok=True)
 
-        # Clean up legacy / stale launcher filenames on Desktop
-        legacy_names = (
-            "Run_Microstock_Generator.bat",
-            "Run_Microstock_Generator.command",
-            "Run_Step1_Research.command",
-            "Run_Step2_Microstock_Generator.command",
-            "Run_Step5_Upload.command",
-            "Run_Upscayl.command",
-            "run_microstock_generator.sh",
-            "Step2_Open_Raw_Folder.command",
-            "Step2_Open_Raw_Folder.bat",
-            "Step2_Open_Raw_Folder.sh",
-            "Step3_Process_And_Metadata.command",
-            "Step3_Process_And_Metadata.bat",
-            "Step3_Process_And_Metadata.sh",
-            "Step4_QA_Report_And_Preview.command",
-            "Step4_QA_Report_And_Preview.bat",
-            "Step4_QA_Report_And_Preview.sh",
-            "Step5_Upload_SFTP.command",
-            "Step5_Upload_SFTP.bat",
-            "Step5_Upload_SFTP.sh",
-            "Step1b_Research_Video_Prompts.command",
-            "Step1b_Research_Video_Prompts.bat",
-            "Step1b_Research_Video_Prompts.sh",
-        )
-        for old_name in legacy_names:
-            old_path = base_dir / old_name
-            if old_path.is_file():
-                old_path.unlink(missing_ok=True)
-
         if sys.platform == "darwin":
             launchers = [
-                (
-                    base_dir / "run.command",
-                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.command "$@"\n',
-                    True,
-                ),
                 (
                     base_dir / "Step1_Research_Prompts.command",
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./Step1_Research_Prompts.command "$@"\n',
@@ -169,19 +134,9 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./Step3_Upload_SFTP.command "$@"\n',
                     True,
                 ),
-                (
-                    base_dir / "Reset_Generated_Files.command",
-                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./Reset_Generated_Files.command "$@"\n',
-                    True,
-                ),
             ]
         elif sys.platform == "win32":
             launchers = [
-                (
-                    base_dir / "run.bat",
-                    f'@echo off\ncd /d "{project_root}"\ncall run.bat %*\n',
-                    False,
-                ),
                 (
                     base_dir / "Step1_Research_Prompts.bat",
                     f'@echo off\ncd /d "{project_root}"\ncall run.bat --research-all --director %*\n',
@@ -197,19 +152,9 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
                     f'@echo off\ncd /d "{project_root}"\ncall run.bat --upload %*\n',
                     False,
                 ),
-                (
-                    base_dir / "Reset_Generated_Files.bat",
-                    f'@echo off\ncd /d "{project_root}"\ncall run.bat --reset %*\n',
-                    False,
-                ),
             ]
         else:
             launchers = [
-                (
-                    base_dir / "run.sh",
-                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh "$@"\n',
-                    True,
-                ),
                 (
                     base_dir / "Step1_Research_Prompts.sh",
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --research-all --director "$@"\n',
@@ -225,12 +170,14 @@ def ensure_desktop_launchers(base_dir: Path, project_root: Path):
                     f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --upload "$@"\n',
                     True,
                 ),
-                (
-                    base_dir / "Reset_Generated_Files.sh",
-                    f'#!/usr/bin/env bash\ncd "{project_root}" && ./run.sh --reset "$@"\n',
-                    True,
-                ),
             ]
+
+        # Remove any extraneous or legacy launcher files so only the 3 canonical steps exist on Desktop
+        allowed_names = {launcher_path.name for launcher_path, _, _ in launchers}
+        for ext in ("*.command", "*.bat", "*.sh"):
+            for candidate in base_dir.glob(ext):
+                if candidate.is_file() and candidate.name not in allowed_names:
+                    candidate.unlink(missing_ok=True)
 
         for launcher_path, expected_content, make_exec in launchers:
             current = launcher_path.read_text(encoding="utf-8") if launcher_path.exists() else None
@@ -380,11 +327,16 @@ def run_research_all_step(
     niche: Optional[str] = None,
     video_category: str = "all",
     design_per_event: Optional[int] = None,
+    video_total_count: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    1-Click Unified Step 1: Rotate daily Global Events (with 45-day cooldown) and export
-    3 tool-specific prompt .txt files (Scene .jpg for Gemini, Isolated .png for Google Flow,
-    Video .mov for Google Flow) plus 1 structured .json backup.
+    1-Click Unified Step 1: Rotate daily Global Events (or focus on a custom topic via --niche/--topic)
+    and export 4 tool-specific prompt .txt files:
+      - gemini_illustration_asset_*.txt       (Scene / Illustration .jpg -> Gemini)
+      - flow_isolated_asset_*.txt             (Isolated .png -> Google Flow)
+      - flow_banner_background_and_etc_*.txt  (Banner / Background / Overlay / Texture / Decor / Icon -> Flow)
+      - flow_video_asset_*.txt                (2 Best Video .mov -> Google Flow / Veo)
+    plus 1 structured .json backup.
     """
     run_logger = RunLogger(config.logs_dir, run_name="research_all")
     print_banner(run_logger.log)
@@ -400,6 +352,8 @@ def run_research_all_step(
         per_type_count = config.research_prompts_per_type
     if design_per_event is None:
         design_per_event = getattr(config, "research_design_per_event", 5)
+    if video_total_count is None:
+        video_total_count = getattr(config, "research_video_prompts_total", 2)
 
     router = FreeTierLLMRouter(
         gemini_model=config.gemini_text_model,
@@ -437,20 +391,22 @@ def run_research_all_step(
         event_cooldown_days=config.research_event_cooldown_days,
         log_callback=run_logger.log,
         design_per_event=design_per_event,
+        video_total_count=video_total_count,
     )
 
     event_names = ", ".join(e["name"] for e in result.get("events", []))
     run_logger.write_summary([
-        f"Mode            : STEP 1 UNIFIED GLOBAL EVENT RESEARCH (3 FILES: SCENE/ISOLATED/VIDEO)",
+        f"Mode            : STEP 1 UNIFIED RESEARCH (4 FILES: GEMINI + FLOW)",
+        f"Target Topic    : {niche.strip() if (niche and niche.strip()) else 'Default Global Events Rotation'}",
         f"Global Events   : {result['events_count']} ({event_names})",
-        f"Structure       : {per_type_count} Scene + {per_type_count} Isolated + {per_type_count} Flow Video per event = {result['count']} prompts",
+        f"Structure       : {per_type_count} Illustration + {per_type_count} Isolated + {design_per_event} Banner/Bg/Etc per event + {video_total_count} Best Video = {result['count']} prompts",
         f"Buyer Window    : {result['target_window']}",
         f"Trend Regions   : {', '.join(result.get('trend_regions', []))}",
         f"Provider Used   : {result['provider']}",
-        f"Scene JPG (Gemini)       : {result['scene_txt_path']}",
-        f"Isolated PNG (Flow)      : {result['isolated_txt_path']}",
-        f"Video MOV (Flow)         : {result['video_txt_path']}",
-        f"Design Assets            : {result.get('design_txt_path') or '-'}",
+        f"Gemini Illustration      : {result['scene_txt_path']}",
+        f"Flow Isolated            : {result['isolated_txt_path']}",
+        f"Flow Banner/Bg/Etc       : {result.get('design_txt_path') or '-'}",
+        f"Flow Video (Best {video_total_count})      : {result['video_txt_path']}",
         f"Unified JSON             : {result['json_path']}",
     ])
     return result
@@ -798,7 +754,7 @@ def main():
         "--video-count",
         type=int,
         default=None,
-        help="Optional override for video prompts count (deprecated when using unified --events/--per-type)"
+        help="Total number of best Flow video prompts to generate in --research-all (default: 2)"
     )
     parser.add_argument(
         "--events",
@@ -839,9 +795,11 @@ def main():
     )
     parser.add_argument(
         "--niche",
+        "--topic",
+        dest="niche",
         type=str,
         default=None,
-        help="Optional niche focus for --research / --research-video (e.g. 'Ramadan lantern', 'corporate silk', 'minimalist skincare')"
+        help="Optional custom topic/niche focus for Step 1 (e.g. 'Chinese Lunar New Year', 'April Mob', 'minimalist skincare')"
     )
 
     # Step 5: Adobe Stock SFTP Upload
@@ -1240,6 +1198,7 @@ def main():
             niche=args.niche,
             video_category=args.video_category,
             design_per_event=args.design,
+            video_total_count=args.video_count,
         )
         use_director = config.director_enabled if args.director is None else args.director
         if use_director:

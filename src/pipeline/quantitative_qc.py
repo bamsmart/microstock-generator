@@ -308,10 +308,11 @@ def run_quantitative_qc(
         if sci["noise_sigma"] > float(getattr(cfg, "max_noise_sigma", 12.0)):
             warnings.append(f"noise_sigma={sci['noise_sigma']:.1f} > {cfg.max_noise_sigma:.1f}")
 
+    perceptually_sharp_smooth = False
     if lap_var < min_lap:
-        # Smooth minimalist subjects (e.g. matte 3D clay, polished wood) naturally have modest
+        # Smooth minimalist subjects (e.g. matte 3D clay, terracotta, ceramic) naturally have modest
         # interior Laplacian variance (40..99) despite crisp edges (low blur_effect <= 0.38).
-        # Let 100%-zoom Vision QC decide those borderline cases instead of false-rejecting.
+        # Let 100%-zoom Vision QC inspect actual edges instead of false-rejecting.
         perceptually_sharp_smooth = (lap_var >= 40.0) and (blur_eff is not None) and (blur_eff <= 0.38)
         if perceptually_sharp_smooth:
             warnings.append(
@@ -368,7 +369,13 @@ def run_quantitative_qc(
     )
 
     # Concise quantitative summary for Vision LLM prompt injection
-    parts = [f"Sharpness Laplacian={lap_var:.1f} ({'pass' if lap_var >= min_lap else 'BELOW THRESHOLD'})"]
+    if lap_var >= min_lap:
+        sharp_label = "pass"
+    elif perceptually_sharp_smooth:
+        sharp_label = f"pass: matte surface with crisp edges, blur_effect={blur_eff:.2f}"
+    else:
+        sharp_label = "BELOW THRESHOLD"
+    parts = [f"Sharpness Laplacian={lap_var:.1f} ({sharp_label})"]
     if "white_bg_std" in metrics and not metrics.get("is_transparent"):
         parts.append(
             f"WhiteBG mean={metrics['white_bg_mean']:.1f}, std={metrics['white_bg_std']:.1f} "

@@ -225,13 +225,13 @@ def test_motion_qc_flags_mid_clip_jump(tmp_path):
         pytest.skip("FFmpeg not installed")
     smooth = tmp_path / "smooth.mp4"
     subprocess.run(
-        [str(vp.ffmpeg_bin), "-y", "-f", "lavfi", "-i", "gradients=size=1920x1080:rate=24:duration=6:speed=0.01",
+        [str(vp.ffmpeg_bin), "-y", "-f", "lavfi", "-i", "gradients=size=1920x1080:rate=24:duration=6:speed=0.01:c0=0x102030:c1=0xe0f0ff:seed=42",
          "-c:v", "libx264", "-pix_fmt", "yuv420p", str(smooth)],
         check=True, capture_output=True,
     )
     jump = tmp_path / "jump.mp4"
     subprocess.run(
-        [str(vp.ffmpeg_bin), "-y", "-f", "lavfi", "-i", "gradients=size=1920x1080:rate=24:duration=6:speed=0.01",
+        [str(vp.ffmpeg_bin), "-y", "-f", "lavfi", "-i", "gradients=size=1920x1080:rate=24:duration=6:speed=0.01:c0=0x102030:c1=0xe0f0ff:seed=42",
          "-vf", "negate=enable='gte(t,3)'", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(jump)],
         check=True, capture_output=True,
     )

@@ -492,9 +492,11 @@ def test_three_separate_prompt_files_gemini_and_google_flow():
         iso_path = res["isolated_txt_path"]
         vid_path = res["video_txt_path"]
 
-        assert scene_path.name.startswith("prompts_scene_jpg_") and scene_path.exists()
-        assert iso_path.name.startswith("prompts_isolated_png_") and iso_path.exists()
-        assert vid_path.name.startswith("prompts_video_mov_") and vid_path.exists()
+        assert scene_path.name.startswith("gemini_illustration_asset_") and scene_path.exists()
+        assert iso_path.name.startswith("flow_isolated_asset_") and iso_path.exists()
+        assert vid_path.name.startswith("flow_video_asset_") and vid_path.exists()
+        design_path = res.get("design_txt_path")
+        assert design_path and design_path.name.startswith("flow_banner_background_and_etc_") and design_path.exists()
 
         scene_txt = scene_path.read_text(encoding="utf-8")
         iso_txt = iso_path.read_text(encoding="utf-8")
@@ -534,6 +536,81 @@ def test_three_separate_prompt_files_gemini_and_google_flow():
             )
             assert matched is not None
             assert matched[0] == Path(sample["suggested_filename"]).stem
+
+
+def test_custom_topic_april_mob_and_two_best_videos():
+    """Custom topic like 'april mob' must tailor all 4 asset files to that topic and cap video to 2 best."""
+    from src.pipeline.llm_router import FreeTierLLMRouter
+    from src.pipeline.researcher import HighDemandResearcher
+
+    router = FreeTierLLMRouter(min_delay_sec=0)
+    router.groq_key = ""
+    router.gemini_key = ""
+    router.nvidia_key = ""
+    router.github_key = ""
+    router.openrouter_key = ""
+    researcher = HighDemandResearcher(llm_router=router)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        out = Path(tmp_dir)
+        res = researcher.run_unified_event_research(
+            out,
+            events_count=1,
+            per_type_count=2,
+            niche_focus="april mob",
+            design_per_event=2,
+            video_total_count=2,
+            log_callback=lambda *_: None,
+        )
+        assert res["events_count"] == 1
+        assert res["events"][0]["name"].lower() == "april mob"
+
+        scene_path = res["scene_txt_path"]
+        iso_path = res["isolated_txt_path"]
+        design_path = res["design_txt_path"]
+        vid_path = res["video_txt_path"]
+
+        assert scene_path.name.startswith("gemini_illustration_asset_")
+        assert iso_path.name.startswith("flow_isolated_asset_")
+        assert design_path.name.startswith("flow_banner_background_and_etc_")
+        assert vid_path.name.startswith("flow_video_asset_")
+
+        for p in (scene_path, iso_path, design_path, vid_path):
+            assert "april mob" in p.read_text(encoding="utf-8").lower()
+
+        vid_sugg = [ln for ln in vid_path.read_text(encoding="utf-8").splitlines() if ln.startswith("Suggested File")]
+        assert len(vid_sugg) == 2
+
+    # Multi-event default run with video_total_count=2 must also produce exactly 2 best videos total
+    with tempfile.TemporaryDirectory() as tmp_dir2:
+        out2 = Path(tmp_dir2)
+        res2 = researcher.run_unified_event_research(
+            out2,
+            events_count=2,
+            per_type_count=2,
+            design_per_event=2,
+            video_total_count=2,
+            log_callback=lambda *_: None,
+        )
+        vid_sugg2 = [
+            ln for ln in res2["video_txt_path"].read_text(encoding="utf-8").splitlines()
+            if ln.startswith("Suggested File")
+        ]
+        assert len(vid_sugg2) == 2
+
+    # Known catalog event like 'chinese lunar new year' still matches Lunar New Year
+    with tempfile.TemporaryDirectory() as tmp_dir3:
+        out3 = Path(tmp_dir3)
+        res3 = researcher.run_unified_event_research(
+            out3,
+            events_count=1,
+            per_type_count=2,
+            niche_focus="chinese lunar new year",
+            design_per_event=2,
+            video_total_count=2,
+            log_callback=lambda *_: None,
+        )
+        assert "lunar" in res3["events"][0]["name"].lower()
 
 
 def test_sanitization_audit_edge_cases_and_zero_catalog_flags():

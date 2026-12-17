@@ -20,16 +20,16 @@ from typing import Any, Dict, List, Optional, Tuple
 ISOLATED_RECIPE_PARTS: List[Tuple[Tuple[str, ...], str]] = [
     (("#ffffff", "white background"), "isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette"),
     (("zero gradient", "no gradient"), "evenly lit uniform pure white #FFFFFF backdrop with zero studio sweep floor and zero backdrop falloff"),
-    (("opaque",), "solid opaque subject with true-to-life color and natural, unretouched material detail, clearly defined silhouette that separates cleanly from the #FFFFFF"),
-    (("high-key", "shadowless", "edge separation"), "soft even diffused studio lighting with gentle natural shading that shows the form, correct exposure with no blown highlights and no crushed shadows, clean edge separation"),
-    (("f/11", "edge-to-edge"), "shot with a 100mm lens at f/11 so the whole object is in natural sharp focus edge-to-edge, true photographic detail, not oversharpened"),
-    (("uncropped", "fully in frame"), "centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides"),
+    (("opaque",), "solid opaque matte subject with rich medium-to-dark true-to-life color and authentic tactile surface texture, clearly defined matte outer contour separating cleanly from #FFFFFF, no rim glare"),
+    (("high-key", "shadowless", "edge separation", "key light"), "directional soft studio key light from 45 degrees with subtle fill revealing authentic natural surface grain and crisp form, correct exposure with no blown highlights and no crushed shadows, clean edge separation"),
+    (("f/11", "edge-to-edge"), "captured on a 90mm macro lens at f/11 for crisp edge-to-edge optical focus across the entire object, honest unretouched commercial product photography with realistic material texture at 100% zoom, not oversharpened"),
+    (("uncropped", "fully in frame"), "centered and fully in frame, filling about 75-80% of the square frame with a clean 10% pure-white margin on all sides"),
     (("no drop shadow", "no cast shadow"), "no drop shadows, no cast shadows, no contact shadow, no floor reflection"),
-    (("noise-free", "no grain"), "clean noise-free photographic surfaces, realistic material texture, no grain, no haze, no blur, no plastic CGI render look"),
+    (("noise-free", "no grain"), "clean noise-free photographic surfaces, realistic tactile material texture, no airbrushed smooth plastic, no CGI render look, no grain, no haze, no blur"),
     (("no floating", "no loose"), "no floating particles, no loose fragments, no props"),
 ]
 
-# Subjects/materials whose edges break automatic background removal (halo, gaps, fringing)
+# Subjects/materials whose edges break automatic background removal (halo, gaps, fringing, specular white rim bleed)
 ISOLATED_EDGE_RISK_TERMS = {
     "glass": "transparent glass edges", "transparent": "transparency", "translucent": "translucency",
     "semi-transparent": "semi-transparent edges", "film": "translucent/thin film edges",
@@ -44,13 +44,21 @@ ISOLATED_EDGE_RISK_TERMS = {
     "sprinkles": "sprinkles", "crumbs": "crumbs", "petals scattered": "scattered petals", "scattered": "scattered debris",
     "bokeh": "bokeh blur", "watercolor": "watercolor paper bleed", "dandelion": "fluffy seeds", "cotton candy": "fuzzy edges",
     "spider web": "web strands", "fishing line": "thin lines", "wire": "thin wires", "chain": "thin chains",
+    "chrome": "mirror-reflective chrome rim bleed", "mirror": "reflective mirror surface",
+    "specular": "bright specular rim glare", "reflective": "reflective white-edge bleed",
+    "shiny": "shiny specular rim glare", "glossy": "glossy white specular highlights",
+    "lacquered": "glossy lacquer white reflections", "varnished": "glossy varnish highlights",
+    "satin-brushed": "bright white specular rim glare on white backdrop",
 }
 
 NEGATIVE_PROMPT_ISOLATED = (
     "shadow, cast shadow, drop shadow, contact shadow, studio sweep, cyclorama floor, gradient background, "
-    "gray background, off-white tint, vignette, halo, fringe, soft edges, blur, depth of field, pastel washout, "
-    "noise, grain, jpeg artifacts, oversharpened, over-processed, plastic CGI render, waxy smeared texture, blown highlights, cropped, cut off, out of frame, props, text, letters, logo, watermark, "
-    "glass, film, cellophane, transparency, smoke, steam, fur, hair strands, floating particles, reflection"
+    "gray background, off-white tint, vignette, halo, fringe, white rim glow, cutout halo, soft edges, blur, soft focus, "
+    "depth of field, pastel washout, low contrast edge, noise, grain, jpeg artifacts, oversharpened, over-processed, "
+    "plastic CGI render, airbrushed smooth plastic, waxy smeared texture, blown highlights, specular rim highlight, "
+    "glossy, shiny, chrome, mirror reflection, polished metal, satin-brushed metal, cropped, cut off, out of frame, "
+    "props, text, letters, logo, watermark, glass, film, cellophane, transparency, smoke, steam, fur, hair strands, "
+    "floating particles, reflection"
 )
 
 NEGATIVE_PROMPT_SCENE = (
@@ -87,8 +95,9 @@ def daily_niche_rotation(today: Optional[date] = None, n: int = 3) -> List[str]:
 def assess_isolation_risk(prompt: str) -> List[str]:
     """Return list of edge-risk reasons for an isolated prompt (empty = cutout-safe)."""
     low = (prompt or "").lower()
-    # Ignore the risk words when they appear in negations like "no smoke" / "without glass"
-    low = re.sub(r"\b(?:no|without)\s+[a-z\- ]{0,25}?(?=,|$)", " ", low)
+    # Ignore risk words in explicit negations like "no smoke", "without glass", "zero glare", "non-reflective"
+    low = re.sub(r"\b(?:no|without|zero)\s+[a-z\- ]{0,25}?(?=,|$)", " ", low)
+    low = re.sub(r"\bnon-[a-z\-]+", " ", low)
     hits: List[str] = []
     for term, reason in ISOLATED_EDGE_RISK_TERMS.items():
         if re.search(rf"\b{re.escape(term)}\b", low) and reason not in hits:
@@ -281,7 +290,7 @@ ISOLATED_SUBJECTS: List[Dict] = [
     {"subject": "gift box wrapped in kraft paper with a wide red satin ribbon bow", "buyer": "Holiday sales, gift shops", "months": [11, 12]},
     {"subject": "round red paper lantern with smooth curved ribs", "buyer": "Lunar New Year promos, greeting cards", "months": [1, 2]},
     {"subject": "polished gold crescent moon ornament", "buyer": "Ramadan & Eid campaigns, greeting cards", "months": [2, 3]},
-    {"subject": "ceramic bowl filled with glossy medjool dates", "buyer": "Ramadan F&B promos, healthy snacks", "months": [2, 3]},
+    {"subject": "matte terracotta ceramic bowl filled with natural dark brown medjool dates", "buyer": "Ramadan F&B promos, healthy snacks", "months": [2, 3]},
     {"subject": "heart-shaped deep red gift box with lid", "buyer": "Valentine's Day promotions, gift brands", "months": [1, 2]},
     {"subject": "3D clay security shield icon in navy with a gold check mark", "buyer": "Fintech apps, cybersecurity sites", "months": []},
     {"subject": "3D clay light bulb icon in warm yellow", "buyer": "Startup decks, idea and innovation concepts", "months": []},
@@ -297,7 +306,7 @@ ISOLATED_SUBJECTS: List[Dict] = [
     {"subject": "matte charcoal slate desktop calculator with warm brass buttons", "buyer": "Tax season, accounting, finance", "months": [2, 3, 4]},
     {"subject": "terracotta pot with a compact jade succulent", "buyer": "Houseplant shops, interior decor", "months": [3, 4]},
     {"subject": "orange pumpkin with a curled green stem", "buyer": "Autumn & Halloween retail", "months": [9, 10]},
-    {"subject": "glossy dark chocolate bar segment block", "buyer": "Confectionery, Valentine's, desserts", "months": [1, 2]},
+    {"subject": "matte dark chocolate bar segment block", "buyer": "Confectionery, Valentine's, desserts", "months": [1, 2]},
     {"subject": "wooden serving board with a handle", "buyer": "Kitchenware, food styling, restaurants", "months": []},
 ]
 
@@ -403,12 +412,14 @@ def build_offline_isolated_prompt(subject: str, view: str) -> str:
     return (
         f"Commercial studio cutout photograph of a {subject}, {view}, "
         "isolated on a flat pure solid white background (#FFFFFF), uniform digital white canvas with zero gradient, zero gray tint, and zero vignette, "
-        "solid opaque subject with true-to-life color and natural, unretouched material detail, clearly defined silhouette that separates cleanly from the #FFFFFF, "
-        "soft even diffused studio lighting with gentle natural shading that shows the form, correct exposure with no blown highlights and no crushed shadows, clean edge separation, no studio sweep floor, no backdrop falloff, "
-        "shot with a 100mm lens at f/11 so the whole object is in natural sharp focus edge-to-edge, true photographic detail, not oversharpened, "
-        "centered and fully in frame, full uncropped silhouette with about 12% clean pure-white margin on all sides, "
+        "solid opaque matte subject with rich medium-to-dark true-to-life color and authentic tactile surface texture, "
+        "clearly defined matte outer contour that separates cleanly from #FFFFFF, no rim glare, "
+        "directional soft studio key light from 45 degrees with subtle fill revealing natural surface grain and crisp three-dimensional form, "
+        "correct exposure with no blown highlights and no crushed shadows, clean edge separation, no studio sweep floor, no backdrop falloff, "
+        "captured on a 90mm macro lens at f/11 for crisp edge-to-edge optical focus across the entire object, honest unretouched commercial product photography, not oversharpened, "
+        "centered and fully in frame, filling about 75-80% of the square frame with a clean 10% pure-white margin on all sides, "
         "no drop shadows, no cast shadows, no contact shadow, no floor reflection, clean noise-free photographic surfaces, "
-        "no plastic CGI render look, no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks"
+        "no airbrushed smooth plastic, no CGI render look, no grain, no haze, no floating particles, no loose fragments, no props, no text, no logos, no watermarks"
     )
 
 

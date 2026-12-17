@@ -143,7 +143,7 @@ def test_run_video_research_offline_and_anti_repeat(tmp_path):
     assert res1["count"] == 6
     assert res1["txt_path"].exists()
     assert res1["json_path"].exists()
-    assert res1["txt_path"].name.startswith("prompts_video_mov_")
+    assert res1["txt_path"].name.startswith("flow_video_asset_")
 
     payload = json.loads(res1["json_path"].read_text(encoding="utf-8"))
     assert payload["mode"] == "video"
@@ -493,22 +493,23 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
     expected_events = cfg.research_events_per_day
     expected_per_type = cfg.research_prompts_per_type
     expected_design = cfg.research_design_per_event
+    expected_video_total = cfg.research_video_prompts_total
     assert res["events_count"] == expected_events
-    assert res["count"] == expected_events * (expected_per_type * 3 + expected_design)
+    assert res["count"] == expected_events * (expected_per_type * 2 + expected_design) + expected_video_total
     assert sum(len(ev["scene"]) for ev in res["events"]) == expected_events * expected_per_type
     assert sum(len(ev["isolated"]) for ev in res["events"]) == expected_events * expected_per_type
-    assert sum(len(ev["video"]) for ev in res["events"]) == expected_events * expected_per_type
+    assert sum(len(ev["video"]) for ev in res["events"]) == expected_video_total
     assert res["scene_txt_path"].exists()
     assert res["isolated_txt_path"].exists()
     assert res["video_txt_path"].exists()
+    assert res["design_txt_path"].exists()
     assert res["json_path"].exists()
-    # Strictly 3 tool-specific .txt files (scene_jpg, isolated_png, video_mov) and 1 .json file created
-    assert len(list(cfg.prompts_dir.glob("prompts_*.txt"))) == 4  # scene + isolated + video + design
+    # Strictly 4 tool-specific .txt files (gemini_illustration, flow_isolated, flow_banner_background_and_etc, flow_video) and 1 .json
+    assert len(list(cfg.prompts_dir.glob("*.txt"))) == 4
     assert len(list(cfg.prompts_dir.glob("prompts_*.json"))) == 1
     for ev in res["events"]:
         assert len(ev["scene"]) == expected_per_type
         assert len(ev["isolated"]) == expected_per_type
-        assert len(ev["video"]) == expected_per_type
         assert all(p["suggested_filename"].endswith(".jpg") for p in ev["scene"])
         assert all(p["suggested_filename"].endswith(".png") for p in ev["isolated"])
         assert all(p["suggested_filename"].endswith(".mov") for p in ev["video"])

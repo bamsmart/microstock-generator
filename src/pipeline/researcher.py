@@ -721,8 +721,8 @@ class HighDemandResearcher:
 
         # Export 2 tool-specific .txt files (Scene JPG for Gemini, Isolated PNG for Google Flow) + JSON backup
         ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        scene_txt_path = output_dir / f"prompts_scene_jpg_{ts}.txt"
-        isolated_txt_path = output_dir / f"prompts_isolated_png_{ts}.txt"
+        scene_txt_path = output_dir / f"gemini_illustration_asset_{ts}.txt"
+        isolated_txt_path = output_dir / f"flow_isolated_asset_{ts}.txt"
         json_path = output_dir / f"prompts_{ts}.json"
         written_txt_paths: List[Path] = []
 
@@ -1431,7 +1431,7 @@ class HighDemandResearcher:
         )
 
         ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        txt_path = output_dir / f"prompts_video_mov_{ts}.txt"
+        txt_path = output_dir / f"flow_video_asset_{ts}.txt"
         json_path = output_dir / f"prompts_video_{ts}.json"
 
         self._write_video_flow_mov_txt(
@@ -1554,6 +1554,7 @@ class HighDemandResearcher:
         log_callback=print,
         design_per_event: int = 5,
         weighted_allocation: bool = False,
+        video_total_count: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         1-Click Unified Step 1 Global Event Research:
@@ -1613,6 +1614,15 @@ class HighDemandResearcher:
         even = [0.0] * len(scores)
         type_counts = split_evenly_weighted(per_type_count, scores if weighted_allocation else even)
         design_counts = split_evenly_weighted(design_per_event, scores if weighted_allocation else even)
+        if video_total_count is None:
+            video_counts = list(type_counts)
+        else:
+            v_total = max(0, int(video_total_count))
+            video_counts = [0] * len(selected_events)
+            if v_total > 0 and selected_events:
+                ranked_indices = sorted(range(len(selected_events)), key=lambda idx: scores[idx], reverse=True)
+                for k in range(v_total):
+                    video_counts[ranked_indices[k % len(ranked_indices)]] += 1
 
         regions = daily_trend_regions(today=ref_today, n=2)
         log_callback(
@@ -1621,9 +1631,16 @@ class HighDemandResearcher:
         log_callback(
             f"🛡️  Event Cooldown Memory : {len(event_history.entries)} recent event(s) tracked ({event_cooldown_days}-day rotation)"
         )
-        log_callback(f"🎯 Today's Global Events  : {len(selected_events)} event(s) x ({per_type_count} Scene + {per_type_count} Isolated + {per_type_count} Flow Video)")
-        for ev, score, n_type in zip(selected_events, scores, type_counts):
-            log_callback(f"   • {ev['name']} [{ev['region']} | {ev['category']}] score {score:.0f} -> {n_type} per type")
+        log_callback(
+            f"🎯 Today's Global Events  : {len(selected_events)} event(s) "
+            f"(Scene={sum(type_counts)}, Isolated={sum(type_counts)}, "
+            f"Banner/Design={sum(design_counts)}, Flow Video={sum(video_counts)})"
+        )
+        for ev, score, n_type, n_vid in zip(selected_events, scores, type_counts, video_counts):
+            log_callback(
+                f"   • {ev['name']} [{ev['region']} | {ev['category']}] "
+                f"score {score:.0f} -> {n_type} scene, {n_type} isolated, {n_vid} video"
+            )
 
         log_callback(f"\n🌐 Fetching live Global Google Trends RSS ({', '.join(regions)})...")
         live_trends: List[str] = []
@@ -1648,7 +1665,9 @@ class HighDemandResearcher:
         events_out: List[Dict[str, Any]] = []
         rotation_seed = ref_today.toordinal()
 
-        for ev_idx, (ev, n_type, n_design) in enumerate(zip(selected_events, type_counts, design_counts), start=1):
+        for ev_idx, (ev, n_type, n_video, n_design) in enumerate(
+            zip(selected_events, type_counts, video_counts, design_counts), start=1
+        ):
             ev_name = ev["name"]
             ev_slug = ev["folder_slug"]
             ev_buyer = ev["buyer"]
@@ -1687,7 +1706,7 @@ class HighDemandResearcher:
 
             if has_llm:
                 log_callback(
-                    f"\n🤖 [{ev_idx}/{len(selected_events)}] Synthesizing {n_type}+{n_type}+{n_type} prompts for '{ev_name}'..."
+                    f"\n🤖 [{ev_idx}/{len(selected_events)}] Synthesizing {n_type} scene + {n_type} isolated + {n_video} video + {n_design} design prompts for '{ev_name}'..."
                 )
                 system_prompt = (
                     "You are a Top-1% Adobe Stock Creative Director & Google Flow (Veo) Video Prompt Engineer. "
@@ -1699,12 +1718,15 @@ class HighDemandResearcher:
                     "2. ZERO BUZZWORDS/TEXT: Never use '8k', '4k', 'hd', 'photorealistic', 'hyperrealistic', "
                     "'unreal engine', 'octane render', 'masterpiece', 'award winning'. Always include 'no text, no logos, no watermarks'.\n"
                     "3. SCENE (3:2): Authentic materials, natural daylight, 50mm lens, generous clean copy space.\n"
-                    "4. ISOLATED (1:1 — GOOGLE FLOW / IMAGEN 4 — HIGH-CONVERTING UNIQUE HERO PNG): "
+                    "4. ISOLATED (1:1 — GOOGLE FLOW / IMAGEN 4 — ANTI-QUALITY-ISSUES HERO PNG): "
                     f"{ADOBE_HIGH_DEMAND_TRENDS_LINE} "
-                    "Solid OPAQUE clearly recognizable object with saturated medium-to-dark color (simple everyday OR crafted — rotate styles) "
-                    "(NO glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel/smooth sugar cookies); "
-                    "flat pure solid '#FFFFFF' digital white canvas, zero gradient/gray tint/vignette, soft even diffused lighting with gentle natural shading and correct exposure (NEVER 'softbox' or 'studio sweep'), "
-                    "100mm lens f/11 natural sharp focus edge-to-edge (never 'razor-sharp', 'hyper-detailed', 'micro-texture', 'high contrast' — they cause over-processed rejects), centered with 12% margin, no drop/cast/contact shadows.\n"
+                    "STRICTLY MATTE, NON-REFLECTIVE, SOLID OPAQUE physical object with rich medium-to-dark color and AUTHENTIC TACTILE SURFACE TEXTURE "
+                    "(unglazed terracotta/stoneware, natural walnut/oak wood grain, matte stitched leather, woven linen/jute, crisp organic botanicals/produce, matte dark slate/kraft) — "
+                    "NEVER reflective/metallic/satin-brushed/polished brass/gold/silver/chrome/glossy surfaces (they catch white rim glare on #FFFFFF and cause halo Quality Issues rejects), "
+                    "NEVER featureless smooth airbrushed clay/plastic blobs (they look soft/CGI at 100% zoom), "
+                    "NEVER glass, film, cellophane, ice, droplets, steam, smoke, fur, feathers, lace, glitter, watercolor, white/cream, or pale pastel; "
+                    "flat pure solid '#FFFFFF' digital white canvas, zero gradient/gray tint/vignette, directional soft 45-degree studio key light with subtle fill showing authentic natural texture and high-contrast matte outer contour (NEVER flat washed-out light, 'softbox', or 'studio sweep'), "
+                    "90mm macro lens f/11 crisp optical focus edge-to-edge (never 'razor-sharp', 'hyper-detailed', 'micro-texture', 'high contrast'), centered filling 75-80% of the square frame with 10% clean #FFFFFF margin, no drop/cast/contact shadows.\n"
                     "5. VIDEO (Google Flow / Veo): Smooth steady camera (locked tripod, ultra-slow dolly, gentle pan, steady aerial), "
                     "never whip pan/shaky/fast cuts; keep t=5.0s thumbnail frame sharp and clear. If vfx_overlay, use solid '#000000' black background.\n"
                     "6. DESIGN RESOURCES (asset_type 'design', set design_format): designer raw materials that sell steadily. "
@@ -1727,11 +1749,15 @@ class HighDemandResearcher:
                     "DO NOT REPEAT these previously generated subjects:\n" + "; ".join(recent_avoid) + "\n"
                     if recent_avoid else ""
                 )
-                vid_rule = (
-                    f"For video prompts, use video_category='{cat_filter}'."
-                    if cat_filter != "all"
-                    else "For the 3 video prompts, vary formats (e.g. seasonal_video/motion_bg 16:9, vfx_overlay #000000 or podium_video 16:9, and vertical_broll 9:16)."
-                )
+                if n_video <= 0:
+                    vid_rule = "Do NOT generate any 'video' prompts for this event."
+                elif cat_filter != "all":
+                    vid_rule = f"For the {n_video} best video prompt(s), use video_category='{cat_filter}'."
+                else:
+                    vid_rule = (
+                        f"For the {n_video} single BEST highest-converting video prompt(s), pick the strongest "
+                        "commercial format(s) (e.g. seasonal_video/motion_bg 16:9, podium_video 16:9, or vertical_broll 9:16)."
+                    )
                 user_prompt = (
                     f"GLOBAL EVENT: {ev_name}\n"
                     f"Region & Category: {ev['region']} | {ev['category']}\n"
@@ -1744,7 +1770,7 @@ class HighDemandResearcher:
                     f"{vid_rule}\n"
                     f"{avoid_line}"
                     f"Generate EXACTLY {n_type} 'scene' prompts, {n_type} 'isolated' prompts, "
-                    f"{n_type} 'video' prompts, and {n_design} 'design' prompts "
+                    f"{n_video} 'video' prompts, and {n_design} 'design' prompts "
                     f"(design_format in this order, cycling: {', '.join(design_formats_for_count(n_design))}) — "
                     f"ALL strictly tailored to '{ev_name}', "
                     "each with a distinct angle, object, or motion. "
@@ -1879,7 +1905,7 @@ class HighDemandResearcher:
                             session_entries.append(history.make_entry(subject, ev_name, raw_prompt, f"design:{fmt}", style=dsg_style))
 
                         else:
-                            if len(ev_video) >= n_type:
+                            if len(ev_video) >= n_video:
                                 continue
                             vid_risks = assess_video_qa_risk(f"{subject} {raw_prompt}")
                             if vid_risks:
@@ -2003,8 +2029,8 @@ class HighDemandResearcher:
 
             # 3) Video slots (Google Flow / Veo)
             vid_seeds = list(ev.get("video_seeds", []))
-            for v_idx in range(n_type * 3):
-                if len(ev_video) >= n_type:
+            for v_idx in range(n_video * 3):
+                if len(ev_video) >= n_video:
                     break
                 if not vid_seeds:
                     break
@@ -2112,10 +2138,10 @@ class HighDemandResearcher:
 
         provider_label = ", ".join(providers_used) if providers_used else "global_event_catalog"
         ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        scene_txt_path = output_dir / f"prompts_scene_jpg_{ts}.txt"
-        isolated_txt_path = output_dir / f"prompts_isolated_png_{ts}.txt"
-        video_txt_path = output_dir / f"prompts_video_mov_{ts}.txt"
-        design_txt_path = output_dir / f"prompts_design_assets_{ts}.txt"
+        scene_txt_path = output_dir / f"gemini_illustration_asset_{ts}.txt"
+        isolated_txt_path = output_dir / f"flow_isolated_asset_{ts}.txt"
+        video_txt_path = output_dir / f"flow_video_asset_{ts}.txt"
+        design_txt_path = output_dir / f"flow_banner_background_and_etc_{ts}.txt"
         json_path = output_dir / f"prompts_{ts}.json"
 
         scene_list = [p for p in all_prompts if p.get("asset_type") == "scene"]

@@ -95,7 +95,7 @@ Must provide immediate **buyer utility** (hero banners, SaaS headers, presentati
 Never include: `8k`, `4k`, `hd`, `photorealistic`, `hyperrealistic`, `unreal engine`, `octane render`, `masterpiece`, `award winning`, `ultra detailed`, `trending on artstation`, `midjourney`, `generative ai`, `hdr`, `razor-sharp`, `hyper-detailed`, `ultra-detailed`, `micro-texture`, `high tonal contrast`, `shadowless high-key` (the pipeline's `compliance.py` hard-bans `hdr` even inside "no HDR").
 
 ### D. 5-Second Self-Audit Before Generating (Tool-Separated Workflow)
-- **Tool Routing**: Use `prompts_scene_jpg_*.txt` (`3:2`) in **Gemini**, `prompts_isolated_png_*.txt` (`1:1`) in **Google Flow (Image)**, and `prompts_video_mov_*.txt` (`16:9`/`9:16`) in **Google Flow (Veo)**.
+- **Tool Routing**: Use `gemini_illustration_asset_*.txt` (`3:2`) in **Gemini**, `flow_isolated_asset_*.txt` (`1:1`) in **Google Flow (Image)**, `flow_banner_background_and_etc_*.txt` in **Google Flow**, and `flow_video_asset_*.txt` (`16:9`/`9:16`, 2 best prompts) in **Google Flow (Veo)**.
 - **Never use ad-hoc multi-object batch prompts** (e.g., *"buat 20 asset sejenis ini"*): generating 1 single hero object per prompt guarantees `WhiteBG mean >= 253`, `std < 3.0`, and `Laplacian >= 500`.
 - **Contrast Check (Isolated)**: Ask *"Does this object have a medium-to-dark true color and a clear silhouette against `#FFFFFF`?"* If it is pale pastel, white, smooth icing, or translucent film → **replace the color/material before generating**.
 
@@ -204,7 +204,7 @@ upload:
 ---
 
 ## 10. Design Resource Formats (v3.4 — Overlay, Texture, Banner, Decor PNG, Icon)
-Step 1 (`--research-all`) now also writes `prompts_design_assets_*.txt` with **5 design-resource prompts per event** (`research.design_assets_per_event`, CLI `--design N`, `0` = off). These are cheap-to-make designer raw materials that sell steadily alongside scenes and isolated objects:
+Step 1 (`--research-all`) now also writes `flow_banner_background_and_etc_*.txt` with design-resource prompts per event (`research.design_assets_per_event`, CLI `--design N`, `0` = off). These are cheap-to-make designer raw materials that sell steadily alongside scenes and isolated objects:
 
 | Format | Output | Ratio | Recipe essentials | Batch folder |
 |---|---|---|---|---|

@@ -71,9 +71,9 @@ validation:
   srgb_enforcement: true
   jpeg_quality: 95
   dedup_phash_threshold: 6
-  max_blur_effect: 0.45
+  max_blur_effect: 0.40
   max_noise_sigma: 12.0
-  max_halo_score: 0.25
+  max_halo_score: 0.16
   generate_qa_contact_sheet: true
   portfolio_dedup_enabled: true
   portfolio_dedup_threshold: 9
@@ -140,8 +140,9 @@ research:
   horizon_min_days: 90
   horizon_max_days: 120
   history_retention_days: 120
-  events_per_day: 2                  # 2 events x (2 Scene + 2 Isolated + 2 Video + 2 Design) = 16 prompts/day
+  events_per_day: 2                  # 2 events x (2 Scene + 2 Isolated + 2 Design) + 2 best Flow Video prompts/run
   prompts_per_type_per_event: 2
+  video_prompts_total: 2             # Total best Flow Video prompts per run (2 best only)
   design_assets_per_event: 2         # 2 rotating Design Assets per Global Event (0 = off)
   event_cooldown_days: 45
   event_horizon_min_days: 45
