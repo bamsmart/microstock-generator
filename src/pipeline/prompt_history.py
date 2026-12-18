@@ -34,6 +34,23 @@ _BOILERPLATE = {
 
 _WORD_RE = re.compile(r"[a-z]{3,}")
 
+# Words that describe color/finish/size, not the motif itself (ignored by the cross-event repeat check)
+_MOTIF_FILLER = {
+    "golden", "gold", "silver", "red", "green", "blue", "teal", "navy", "crimson", "emerald", "pink", "purple",
+    "orange", "yellow", "brown", "black", "warm", "cool", "deep", "dark", "rich", "bright", "subtle", "gentle",
+    "floating", "drifting", "falling", "glowing", "matte", "small", "tiny", "large", "simple", "modern",
+    "overlay", "particle", "design", "abstract", "festive", "themed", "inspired", "colors", "colored",
+}
+
+# Looks that AI models fall back to again and again: once used for a format, they rest for a while
+# even when the event (theme) is different ("golden bokeh" overlay every day).
+OVERUSED_MOTIFS = ("bokeh", "glitter", "sparkle", "sparkles", "light particles", "gradient", "silk wave", "terracotta")
+OVERUSED_MOTIF_REST_DAYS = 21
+
+
+def motif_tokens(text: str) -> set:
+    return {w for w in content_tokens(text) if w not in _MOTIF_FILLER}
+
 
 def content_tokens(text: str) -> set:
     return {w for w in _WORD_RE.findall((text or "").lower()) if w not in _BOILERPLATE}
@@ -131,6 +148,52 @@ class PromptHistory:
             if self._same_meaning(subject, str(e.get("subject", ""))):
                 return True
         return False
+
+    def is_cross_event_repeat(
+        self,
+        subject: str,
+        asset_type: str,
+        extra_pool: Optional[List[Dict[str, Any]]] = None,
+        overlap: float = 0.67,
+        motif_rest_days: int = OVERUSED_MOTIF_REST_DAYS,
+    ) -> Optional[str]:
+        """
+        Same look reused under another event name. `is_duplicate` folds the event name into the
+        signature, so 'golden bokeh dust' (Mental Health) and 'golden bokeh embers' (Lunar New Year)
+        never matched. This compares the subject motif alone across ALL events of the same asset type.
+        Returns a short reason, or None.
+        """
+        mine = motif_tokens(subject)
+        low = (subject or "").lower()
+        cutoff = datetime.now() - timedelta(days=max(1, int(motif_rest_days)))
+        for e in list(self.entries) + list(extra_pool or []):
+            if e.get("asset_type") != asset_type:
+                continue
+            other_subj = str(e.get("subject", ""))
+            other = motif_tokens(other_subj)
+            if mine and other and len(mine & other) / min(len(mine), len(other)) >= overlap:
+                return f"same motif as '{other_subj}'"
+            try:
+                recent = datetime.fromisoformat(str(e.get("date", ""))) >= cutoff
+            except Exception:
+                recent = True
+            if recent:
+                o_low = other_subj.lower()
+                for m in OVERUSED_MOTIFS:
+                    if re.search(rf"\b{m}\b", low) and re.search(rf"\b{m}\b", o_low):
+                        return f"overused motif '{m}' already used in the last {motif_rest_days} days"
+        return None
+
+    def recent_subjects_for(self, asset_type: str, limit: int = 12) -> List[str]:
+        out: List[str] = []
+        for e in reversed(self.entries):
+            if e.get("asset_type") == asset_type:
+                subj = str(e.get("subject", "")).strip()
+                if subj and subj not in out:
+                    out.append(subj)
+            if len(out) >= limit:
+                break
+        return out
 
     def make_entry(
         self,

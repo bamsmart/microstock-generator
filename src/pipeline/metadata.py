@@ -126,6 +126,10 @@ def embed_metadata_pure_python_jpeg(file_path: Path, title: str, keywords: List[
             except Exception:
                 exif_dict = {"0th": {}, "Exif": {}, "GPS": {}, "1st": {}, "thumbnail": None}
             zeroth = exif_dict.setdefault("0th", {})
+            # Drop source-tool descriptive text (e.g. Gemini/phone "Generated Image" captions) before ours
+            for tag in (piexif.ImageIFD.XPComment, piexif.ImageIFD.XPSubject, piexif.ImageIFD.XPKeywords):
+                zeroth.pop(tag, None)
+            exif_dict.setdefault("Exif", {}).pop(piexif.ExifIFD.UserComment, None)
             zeroth[piexif.ImageIFD.ImageDescription] = title.encode("utf-8", errors="ignore")
             zeroth[piexif.ImageIFD.XPTitle] = title.encode("utf-16le") + b"\x00\x00"
             kw_str = "; ".join(k.strip() for k in keywords if k and k.strip())
@@ -245,6 +249,21 @@ class MetadataEngine:
             f"-XMP:Description={title}",
             "-IPTC:Keywords=",
             "-XMP:Subject=",
+            # Clear source-tool descriptive text (Gemini/ChatGPT/phone captions such as
+            # "Generated Image <hash>") so Adobe Stock only ever reads our title/keywords.
+            "-IPTC:Headline=",
+            "-XMP-photoshop:Headline=",
+            "-XMP-xmp:Label=",
+            "-XMP-xmp:Nickname=",
+            "-XMP-iptcCore:AltTextAccessibility=",
+            "-XMP-iptcCore:ExtDescrAccessibility=",
+            "-EXIF:XPComment=",
+            "-EXIF:XPSubject=",
+            "-EXIF:UserComment=",
+            "-PNG:Description=",
+            "-PNG:Comment=",
+            f"-EXIF:ImageDescription={title}",
+            f"-EXIF:XPTitle={title}",
         ]
         for kw in keywords:
             k = kw.strip()

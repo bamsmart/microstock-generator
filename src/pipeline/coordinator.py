@@ -43,6 +43,7 @@ from .dedup import (
 from .logger import RunLogger
 from .manifest import ManifestManager, calculate_file_hash
 from .metadata import MetadataEngine
+from .metadata_hygiene import content_filename_stem, is_junk_title, repair_metadata
 from .postprocess import PostProcessor, apply_unsharp_mask_file
 from .prompt_matcher import load_recent_prompt_entries, match_prompt_filename_stem
 from .qa_auditor import VisionQAAuditor
@@ -195,6 +196,9 @@ def _is_reusable_vision_cache(
     """Reuse cached QC+SEO only if it wasn't an offline/local fallback when live Vision APIs are active."""
     if not cached_entry:
         return False
+    # Never reuse a generic / file-derived title ("Generated Image <hash>") from an older run
+    if is_junk_title(str(cached_entry.get("title", ""))):
+        return False
     if has_live_vision:
         provider = str(cached_entry.get("provider", "")).strip().lower()
         if provider.startswith(("fallback_local", "offline_local_metadata")):
@@ -298,6 +302,11 @@ class PipelineCoordinator:
             man_rec = manifest.get_record_by_output_name(res_file.name)
             has_csv = bool(str(csv_row.get("Title", "")).strip() and str(csv_row.get("Keywords", "")).strip())
             has_man = bool(man_rec and man_rec.get("title") and man_rec.get("keywords"))
+            # Generic / file-derived titles ("Generated Image <hash>") are rebuilt, never kept
+            if has_csv and is_junk_title(str(csv_row.get("Title", ""))):
+                has_csv = False
+            if has_man and is_junk_title(str(man_rec.get("title", ""))):
+                has_man = False
 
             if has_csv and has_man:
                 continue
@@ -317,7 +326,7 @@ class PipelineCoordinator:
                     raw_hash = str(man_rec.get("raw_hash", ""))
                 else:
                     cached = self._find_cached_meta_for_result(res_file, stage_cache)
-                    if cached and cached.get("title") and cached.get("keywords"):
+                    if cached and cached.get("title") and cached.get("keywords") and not is_junk_title(str(cached["title"])):
                         title = str(cached["title"]).strip()
                         keywords = list(cached["keywords"])
                         category_id = int(cached.get("category_id", 8))
@@ -367,6 +376,17 @@ class PipelineCoordinator:
                 title, keywords, _ = audit_metadata(
                     title, keywords, content_type=_ct_r, max_keywords=self.config.max_keywords
                 )
+                title, keywords, md_ok, _ = repair_metadata(
+                    title, keywords, fallback_texts=[prompt_hint or "", folder.name],
+                    asset_type=_ct_r if _ct_r == "video" else img_type,
+                    max_title_chars=self.config.max_title_chars,
+                )
+                if not md_ok:
+                    self.log(
+                        f"  ❌ Generic metadata ('{title}') for existing result {res_file.name} — not exported to CSV; "
+                        "re-run with Vision metadata or a matching Step-1 prompt."
+                    )
+                    continue
 
                 if not res_file.exists():
                     self.log(f"  ⏭️  Skipping missing result asset during recovery: {res_file.name}")
@@ -1099,7 +1119,8 @@ class PipelineCoordinator:
                 )
                 out_ext = ".png" if img_type == "isolated" else ".jpg"
                 local_meta["suggested_filename"] = sanitize_filename(
-                    img_path.stem, ext=out_ext, max_len=self.config.max_filename_chars
+                    content_filename_stem(img_path.stem, str(local_meta.get("title", ""))),
+                    ext=out_ext, max_len=self.config.max_filename_chars,
                 )
                 local_meta["provider"] = "offline_local_metadata"
                 metadata_by_stem[img_path.stem] = local_meta
@@ -1300,7 +1321,8 @@ class PipelineCoordinator:
             out_ext = ".png" if img_type == "isolated" else ".jpg"
             meta = metadata_by_stem.get(orig_stem, {})
             preferred_name = meta.get("suggested_filename") or sanitize_filename(
-                orig_stem, ext=out_ext, max_len=self.config.max_filename_chars
+                content_filename_stem(orig_stem, str(meta.get("title", ""))),
+                ext=out_ext, max_len=self.config.max_filename_chars,
             )
             preferred_stem = Path(preferred_name).stem
 
@@ -1426,6 +1448,20 @@ class PipelineCoordinator:
                     title, keywords, content_type=_ct, max_keywords=self.config.max_keywords
                 )
                 val_res["warnings"].extend(md_warn)
+                # Generic metadata gate: "Generated Image <hash>", file names, ids never reach Adobe Stock
+                title, keywords, md_ok, junk_warn = repair_metadata(
+                    title, keywords,
+                    fallback_texts=[prompt_text_by_stem.get(orig_stem, ""), prompt_hint or ""],
+                    asset_type=img_type, max_title_chars=self.config.max_title_chars,
+                )
+                val_res["warnings"].extend(junk_warn)
+                if not md_ok:
+                    self.log(
+                        f"  ❌ Generic metadata BLOCKED for {final_path.name} (title '{title}'): "
+                        "moved to rejected_metadata/ — re-run with Vision metadata or a matching Step-1 prompt."
+                    )
+                    _safe_quarantine(final_path, folder / "rejected_metadata")
+                    continue
                 category_id = LocalMetadataEngine.reconcile_category(
                     category_id, title, _ct_asset, (find_event_for_folder(folder.name) or {}).get("category", "")
                 )
@@ -1873,7 +1909,8 @@ class PipelineCoordinator:
                         "keywords": local_meta["keywords"],
                         "category_id": local_meta["category_id"],
                         "suggested_filename": sanitize_filename(
-                            vid.stem, ext=vid_ext, max_len=self.config.max_filename_chars
+                            content_filename_stem(vid.stem, str(local_meta["title"])),
+                            ext=vid_ext, max_len=self.config.max_filename_chars,
                         ),
                         "provider": "offline_local_metadata",
                     }
@@ -1934,7 +1971,8 @@ class PipelineCoordinator:
 
             for vid, probe, vcheck, kf, meta in qa_passed:
                 preferred_name = meta.get("suggested_filename") or sanitize_filename(
-                    vid.stem, ext=vid_ext, max_len=self.config.max_filename_chars
+                    content_filename_stem(vid.stem, str(meta.get("title", ""))),
+                    ext=vid_ext, max_len=self.config.max_filename_chars,
                 )
                 preferred_stem = Path(preferred_name).stem
 
@@ -2002,6 +2040,19 @@ class PipelineCoordinator:
                 title, keywords, md_warn = audit_metadata(
                     title, keywords, content_type="video", max_keywords=self.config.max_keywords
                 )
+                title, keywords, md_ok, junk_warn = repair_metadata(
+                    title, keywords, fallback_texts=[vid_prompt_text, prompt_hint or ""],
+                    asset_type="video", max_title_chars=self.config.max_title_chars,
+                )
+                md_warn = list(md_warn) + junk_warn
+                if not md_ok:
+                    failed_count += 1
+                    self.log(
+                        f"  ❌ Generic metadata BLOCKED for {target_out.name} (title '{title}'): "
+                        "moved to rejected_metadata/ — re-run with Vision metadata or a matching Step-1 prompt."
+                    )
+                    _safe_quarantine(target_out, folder / "rejected_metadata")
+                    continue
                 category_id = LocalMetadataEngine.reconcile_category(
                     category_id, title, "video", (find_event_for_folder(folder.name) or {}).get("category", "")
                 )

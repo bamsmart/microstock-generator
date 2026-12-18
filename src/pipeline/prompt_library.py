@@ -92,6 +92,60 @@ def daily_niche_rotation(today: Optional[date] = None, n: int = 3) -> List[str]:
     return [EVERGREEN_NICHES[(start + i) % len(EVERGREEN_NICHES)] for i in range(n)]
 
 
+# Cutout-safe matte material families for isolated PNGs. Each isolated slot of a day gets a different
+# family (rotated by date, recently used families pushed back) so the sheet is not "matte terracotta X" every day.
+ISOLATED_MATERIAL_FAMILIES: List[str] = [
+    "unglazed terracotta or earthenware clay",
+    "natural walnut or oak wood with visible grain",
+    "matte stitched leather",
+    "woven rattan, jute or wicker",
+    "colored matte stoneware ceramic",
+    "dark slate or honed natural stone",
+    "fresh whole produce, fruit or vegetables",
+    "thick felted wool",
+    "natural cork",
+    "matte painted wood toy-like object",
+    "kraft cardboard or heavy paper craft",
+    "raw cast concrete or plaster",
+    "dried botanicals tied in a bundle",
+    "matte powder-coated enamel metal",
+]
+
+_MATERIAL_KEYWORDS = {
+    "terracotta", "earthenware", "walnut", "oak", "leather", "rattan", "jute", "wicker", "stoneware", "ceramic",
+    "slate", "stone", "produce", "fruit", "vegetables", "felted", "wool", "cork", "wood", "cardboard", "kraft",
+    "concrete", "plaster", "botanicals", "enamel",
+}
+
+_REFLECTIVE_ISOLATED_PAT = re.compile(r"\b(?:polished|metallic|mirror(?:ed)?|gilded|lacquered|glossy|shiny|chrome)\b", re.I)
+
+
+def pick_isolated_materials(n: int, rotation_seed: int = 0, recent_subjects: Optional[List[str]] = None) -> List[str]:
+    """`n` distinct material families for today's isolated slots, avoiding families seen in recent subjects."""
+    n = max(0, int(n))
+    fams = ISOLATED_MATERIAL_FAMILIES
+    start = rotation_seed % len(fams)
+    order = fams[start:] + fams[:start]
+    recent_low = " ".join(recent_subjects or []).lower()
+
+    def _used(fam: str) -> bool:
+        keys = [w for w in re.findall(r"[a-z]+", fam.lower()) if w in _MATERIAL_KEYWORDS]
+        return any(re.search(rf"\b{k}\b", recent_low) for k in keys)
+
+    fresh = [f for f in order if not _used(f)]
+    stale = [f for f in order if _used(f)]
+    return (fresh + stale)[:n]
+
+
+def assess_reflective_isolated(prompt: str) -> List[str]:
+    """Reflective finishes (polished/metallic/gilded) that the isolated recipe forbids (white rim glare on #FFFFFF)."""
+    low = (prompt or "").lower()
+    low = re.sub(r"\b(?:no|without|zero|never|avoid|not)\s+[a-z\-/ ]{0,40}?(?=,|\.|;|$)", " ", low)
+    low = re.sub(r"\bnon-[a-z\-]+", " ", low)
+    hits = sorted({m.group(0).lower() for m in _REFLECTIVE_ISOLATED_PAT.finditer(low)})
+    return [f"reflective finish '{h}'" for h in hits]
+
+
 def assess_isolation_risk(prompt: str) -> List[str]:
     """Return list of edge-risk reasons for an isolated prompt (empty = cutout-safe)."""
     low = (prompt or "").lower()

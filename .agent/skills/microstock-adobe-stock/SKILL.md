@@ -121,6 +121,10 @@ Always weight niche selection toward categories with the highest commercial dema
 Buyers, agencies, and brands license seasonal assets **90–120 days (3–4 months) in advance**:
 - Always target the **H-90 to H-120 rolling calendar window** (e.g., Dec → Mar–Apr: Ramadan/Eid, Spring Botanicals, Tax Season, Earth Day, Easter, Q2 Business/ESG) combined with **daily rotating evergreen niches** (24 commercial verticals), prioritized through the **Tier S & Tier A** matrix above.
 - **Mandatory 120-Day Anti-Repeat History (`prompt_history.json`)**: Log every generated subject & prompt signature; reject exact or fuzzy-similar duplicates (Jaccard ≥ 0.50) across at least 120 days so daily generation always produces fresh, non-spammy portfolio coverage.
+- **Cross-Event Repeat Gate (v3.6)**: the signature above includes the event name, so the same look under another event used to slip through ("golden bokeh" overlay every day). LLM isolated and design prompts are now also compared by subject motif across ALL events of the same asset type (`PromptHistory.is_cross_event_repeat`: motif overlap ≥ 0.67), and overused motifs (`bokeh`, `glitter`, `sparkle(s)`, `light particles`, `gradient`, `silk wave`, `terracotta`) rest 21 days per format. The last subjects of each design format are shown to the LLM as looks to avoid.
+- **Daily Volume (v3.6)**: per event 2 scene + **3 isolated** (`research.isolated_per_event`) + **3 design** (`research.design_assets_per_event`), plus 2 best videos per run → 18 prompts/day with 2 events (upload stays 5/day; the extra prompts are spares for rejects).
+- **Isolated Material Rotation (v3.6)**: each isolated slot gets a different cutout-safe matte material family (`ISOLATED_MATERIAL_FAMILIES`, rotated by date, recently used families pushed back), so the sheet is not "matte terracotta X" every day. LLM isolated prompts with reflective finishes (`polished`, `metallic`, `gilded`, `glossy`, `shiny`, `chrome`, `mirror`, `lacquered`; negations ignored) are rejected.
+- **Google Trends regions (v3.6)**: `US` (target market) is always fetched; the second region rotates daily.
 
 ---
 
@@ -133,6 +137,10 @@ Buyers, agencies, and brands license seasonal assets **90–120 days (3–4 mont
   - **#11–#25 (Visual Specifics)**: Exact colors, materials/textures, lighting, camera angle/framing.
   - **#26–#45 (Buyer Intent)**: Target industries and commercial uses (`skincare`, `packaging`, `hero banner`, `branding`, `e-commerce`).
   - **Ban Generic Filler Spam**: Strip weak fillers (`beautiful`, `nice`, `creative`, `artistic`, `visual`, `element`, `object`, `image`, `high quality`).
+- **No File-Derived / Generic Metadata (v3.7 — `metadata_hygiene.py`)**: Images downloaded from Gemini (any account), ChatGPT or a phone arrive named `Gemini_Generated_Image_<hash>` / `IMG_20261219_…`. The file name and its embedded EXIF/IPTC/XMP captions are **never** a metadata source — title & keywords come only from the image (Vision) or the matched Step-1 prompt.
+  - Banned in title/keywords: `generated image`, `gemini`, `chatgpt`, `untitled`, `stock asset`, `screenshot`, file extensions, hash/id/date/counter tokens (`deba3325c71001c4`, `img_0001`). Event years like `2027` stay allowed.
+  - Gate (`repair_metadata`, after `audit_metadata` on images, videos and CSV recovery): strip junk → rebuild the title from the Step-1 prompt / top keywords → if still generic, the file is **blocked** to `rejected_metadata/` and never exported to the CSV. Old cached/CSV/manifest rows with generic titles are rebuilt on the next run.
+  - Tool-default stems are replaced by a slug from the title for the output file name; on embed, source captions (`IPTC:Headline`, `EXIF:XPComment/UserComment`, PNG `Description`) are cleared before our title/keywords are written.
 
 ---
 
@@ -208,12 +216,13 @@ Step 1 (`--research-all`) now also writes `flow_banner_background_and_etc_*.txt`
 
 | Format | Output | Ratio | Recipe essentials | Batch folder |
 |---|---|---|---|---|
-| `overlay` | JPG | 16:9 | Particles/snow/glitter/bokeh evenly spread on pure solid black `#000000` for Screen blend | `<event>_fx/raw/` |
+| `overlay` | JPG | 16:9 | Event-specific particles/snow/sparks/light leaks (no generic golden bokeh) evenly spread on pure solid black `#000000` for Screen blend | `<event>_fx/raw/` |
 | `texture` | JPG | 1:1 | Seamless tileable, uniform edge to edge, no focal point, flat even light | `<event>_fx/raw/` |
 | `banner_bg` | JPG | 16:9 | Decorative elements on one side + large empty copy-space area | `<event>/raw/` |
 | `decor_png` | PNG | 3:2 / 1:1 | Several TOUCHING elements forming one connected silhouette (corner border, garland, cluster) on flat `#FFFFFF` | `<event>/raw/` |
 | `vector_icon` | PNG | 1:1 | One flat / line / doodle icon, 2–4 flat colors, no gradients/shading, on `#FFFFFF` (optionally Image Trace to EPS/SVG) | `<event>/raw/` |
 
+- **Format rotation (v3.6)**: `banner_bg` is always the first design slot; the remaining slots rotate daily through overlay / texture / decor_png / vector_icon (`design_formats_for_count(n, rotation_seed)`). Before v3.6 the seed was ignored and 2 slots were always overlay + texture, so the banner sheet had no banners. Overlay motifs must be event-specific (snow, dust motes, sparks, confetti shapes, light leaks, petals, rain), never the generic golden bokeh look.
 - Folders ending in `_fx` are always processed as JPG scenes; grain/bokeh blur failures become warnings instead of hard rejects (they are the product).
 - `decor_png` relaxes the single-object "no props" rule but keeps every edge-risk, contrast and shadow check of isolated PNGs.
 - Isolated subjects no longer have to be "ornate luxury": simple, clearly recognizable everyday/seasonal objects are valid as long as they are opaque and contrast strongly with `#FFFFFF`.
@@ -237,3 +246,29 @@ After Step 1 writes the 4 prompt files, `src/pipeline/stock_director.py` refines
 3. **If a 1K source must be upscaled**: use only `high-fidelity-4x` (most faithful in a 4-model comparison; ultramix/standard/remacri invent crosshatch & waxy texture), no pre-sharpen, then Lanczos-downsample to **~9 MP** so leftover artifacts disappear at 100% zoom while staying > 4 MP after tight crop.
 4. **Before saving any generation**: inspect at 100–200% zoom; regenerate if textures look smeared, waxy, plastic, noisy, or highlights are blown.
 
+
+## 13. Top-Seller Formulas (v3.6 — learned from Adobe Stock "Recent top sellers")
+
+**Source:** Adobe Stock Contributor portal → *Recent top sellers*, week Dec 7–13 2026 (Photos tab). Code: `src/pipeline/top_seller_formulas.py`.
+
+**Ultimate formula:** ONE instantly readable concept + ONE bold/solid color field + LOTS of empty copy space (or a seamless tileable layout) + template utility (buyer drops in their own product/headline) + no people + no text.
+
+| # | Formula | Observed best seller | Our format |
+|---|---|---|---|
+| 1 | `presenting_glove` | Santa sleeve, white glove palm-up, solid red, big copy space | `banner_bg` (image only, never video) |
+| 2 | `corner_accent` | Sparkler in one corner on dark wood, ~85% empty | `banner_bg` + static video loop |
+| 3 | `playful_pattern` | Pool floats pattern on turquoise water (250k+ downloads) | `texture` + static overhead video |
+| 4 | `watercolor_wash` | Beige/gold watercolor texture (100k+) | `texture` + pigment-bloom video |
+| 5 | `stripe_pattern` | Seamless black/green/orange geometric stripes | `texture` (trace to vector) |
+| 6 | `solid_color` | Plain solid pink background | `texture` + light-sweep video |
+| 7 | `mosaic_banner` | Flat geometric mosaic band of holiday icons under dark sky | `banner_bg` (NO baked-in greeting text) |
+| 8 | `geometric_shapes` | Abstract flat polygons on white | `vector_icon` (trace to vector) |
+
+**Rules**
+- **Event-agnostic, no hardcoded event list.** Every fill is derived from the selected event's own data by `adaptation_for(event)`: palette = colors named in the event name/seeds (`event_palette`), objects = the event's isolated seeds, mosaic motifs = its vector-icon seeds, overlay = its overlay seed. Events with no colors (custom `--niche`, demand niches) get a stable hash-picked palette, and generic templated seeds fall back to "iconic objects that symbolize <topic>". So it works for all catalog events, every demand niche and any custom topic.
+- Objects that break Veo QA or carry hand/text risk (charts, calendars, clocks, screens, hands) are filtered out before they reach a formula. Shapes on white never use white/cream/pastel colors.
+- Never copy the observed Christmas/New Year look (Similar content risk).
+- Offline mode: top-seller seeds lead the banner_bg / texture / vector_icon rotation (`overlay` and `decor_png` keep event seeds); the first event video is a top-seller static-camera loop. LLM mode: `TOP_SELLER_PROMPT_LINE` + `top_seller_event_line(event)` are injected into Step 1 prompts.
+- Production volume, 49-keyword cap and default config are unchanged: formulas only fill existing slots.
+- `presenting_glove`: check the glove at 100% zoom (exactly 5 glove fingers, no fused seams). Never use gloves/hands in video.
+- Mosaic/banner: OCR gate must find zero text; the buyer adds the greeting.

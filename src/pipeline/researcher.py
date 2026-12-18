@@ -44,6 +44,12 @@ from .adobe_stock_rules import (
     pick_styles,
 )
 from .prompt_history import PromptHistory
+from .top_seller_formulas import (
+    TOP_SELLER_PROMPT_LINE,
+    top_seller_design_options,
+    top_seller_event_line,
+    top_seller_video_options,
+)
 from .outcomes import feedback_prompt_line, load_feedback_for_dirs
 from .sales import DemandModel, split_evenly_weighted
 from .semantic_audit import SemanticAuditor
@@ -58,10 +64,12 @@ from .prompt_library import (
     NEGATIVE_PROMPT_ISOLATED,
     NEGATIVE_PROMPT_SCENE,
     assess_isolation_risk,
+    assess_reflective_isolated,
     build_offline_isolated_prompt,
     build_offline_scene_prompt,
     daily_niche_rotation,
     generate_offline_candidates,
+    pick_isolated_materials,
     scene_variants_for,
     validate_prompt_pack,
     validate_single_prompt,
@@ -519,6 +527,7 @@ class HighDemandResearcher:
                 "no floor reflection, clean noise-free surfaces, no grain, no floating particles, no props, no text, no logos, no watermarks'.\n"
                 f"7. {DEMAND_PROMPT_LINE}\n"
                 f"8. {NICHE_DRILL_PROMPT_LINE}\n"
+                f"9. {TOP_SELLER_PROMPT_LINE}\n"
                 f"{review_feedback_line}"
                 "Respond ONLY in valid JSON with key 'prompts' containing a list of objects:\n"
                 '{"prompts": [{"asset_type": "scene"|"isolated", "aspect_ratio": "3:2"|"1:1", '
@@ -1274,6 +1283,7 @@ class HighDemandResearcher:
                 f"Upcoming high-demand seasonal themes: {seasonal_summary}\n"
                 f"Today's rotating video verticals: {', '.join(rotating_niches)}\n"
                 f"{page_one_avoid_line(kinds=('video',))}\n"
+                f"{TOP_SELLER_PROMPT_LINE}\n"
                 f"Current public trend signals: {trend_summary}\n"
                 f"{video_market_brief}"
                 f"{niche_line}"
@@ -1555,6 +1565,7 @@ class HighDemandResearcher:
         design_per_event: int = 5,
         weighted_allocation: bool = False,
         video_total_count: Optional[int] = None,
+        isolated_per_event: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         1-Click Unified Step 1 Global Event Research:
@@ -1570,6 +1581,7 @@ class HighDemandResearcher:
         events_count = max(1, int(events_count))
         per_type_count = max(1, int(per_type_count))
         design_per_event = max(0, int(design_per_event))
+        isolated_per_event = per_type_count if isolated_per_event is None else max(1, int(isolated_per_event))
 
         history = PromptHistory(
             output_dir / "prompt_history.json",
@@ -1614,6 +1626,7 @@ class HighDemandResearcher:
         even = [0.0] * len(scores)
         type_counts = split_evenly_weighted(per_type_count, scores if weighted_allocation else even)
         design_counts = split_evenly_weighted(design_per_event, scores if weighted_allocation else even)
+        iso_counts = split_evenly_weighted(isolated_per_event, scores if weighted_allocation else even)
         if video_total_count is None:
             video_counts = list(type_counts)
         else:
@@ -1633,13 +1646,13 @@ class HighDemandResearcher:
         )
         log_callback(
             f"🎯 Today's Global Events  : {len(selected_events)} event(s) "
-            f"(Scene={sum(type_counts)}, Isolated={sum(type_counts)}, "
+            f"(Scene={sum(type_counts)}, Isolated={sum(iso_counts)}, "
             f"Banner/Design={sum(design_counts)}, Flow Video={sum(video_counts)})"
         )
-        for ev, score, n_type, n_vid in zip(selected_events, scores, type_counts, video_counts):
+        for ev, score, n_type, n_iso_log, n_vid in zip(selected_events, scores, type_counts, iso_counts, video_counts):
             log_callback(
                 f"   • {ev['name']} [{ev['region']} | {ev['category']}] "
-                f"score {score:.0f} -> {n_type} scene, {n_type} isolated, {n_vid} video"
+                f"score {score:.0f} -> {n_type} scene, {n_iso_log} isolated, {n_vid} video"
             )
 
         log_callback(f"\n🌐 Fetching live Global Google Trends RSS ({', '.join(regions)})...")
@@ -1665,8 +1678,8 @@ class HighDemandResearcher:
         events_out: List[Dict[str, Any]] = []
         rotation_seed = ref_today.toordinal()
 
-        for ev_idx, (ev, n_type, n_video, n_design) in enumerate(
-            zip(selected_events, type_counts, video_counts, design_counts), start=1
+        for ev_idx, (ev, n_type, n_iso, n_video, n_design) in enumerate(
+            zip(selected_events, type_counts, iso_counts, video_counts, design_counts), start=1
         ):
             ev_name = ev["name"]
             ev_slug = ev["folder_slug"]
@@ -1706,7 +1719,7 @@ class HighDemandResearcher:
 
             if has_llm:
                 log_callback(
-                    f"\n🤖 [{ev_idx}/{len(selected_events)}] Synthesizing {n_type} scene + {n_type} isolated + {n_video} video + {n_design} design prompts for '{ev_name}'..."
+                    f"\n🤖 [{ev_idx}/{len(selected_events)}] Synthesizing {n_type} scene + {n_iso} isolated + {n_video} video + {n_design} design prompts for '{ev_name}'..."
                 )
                 system_prompt = (
                     "You are a Top-1% Adobe Stock Creative Director & Google Flow (Veo) Video Prompt Engineer. "
@@ -1730,7 +1743,7 @@ class HighDemandResearcher:
                     "5. VIDEO (Google Flow / Veo): Smooth steady camera (locked tripod, ultra-slow dolly, gentle pan, steady aerial), "
                     "never whip pan/shaky/fast cuts; keep t=5.0s thumbnail frame sharp and clear. If vfx_overlay, use solid '#000000' black background.\n"
                     "6. DESIGN RESOURCES (asset_type 'design', set design_format): designer raw materials that sell steadily. "
-                    "'overlay' = particles/snow/glitter/bokeh/sparks evenly spread on pure solid black (#000000) for Screen blend; "
+                    "'overlay' = event-specific elements (snow, dust motes, sparks, confetti shapes, light leaks, petals, rain) evenly spread on pure solid black (#000000) for Screen blend, never the generic golden bokeh look; "
                     "'texture' = seamless tileable full-frame surface (grain, paper, fabric, stone), no focal point; "
                     "'banner_bg' = wide 16:9 background with decorative elements on one side and a large EMPTY copy-space area; "
                     "'decor_png' = decorative arrangement (corner border, garland, cluster) of several TOUCHING elements forming one connected "
@@ -1745,6 +1758,24 @@ class HighDemandResearcher:
                     '"filename_slug": "short_snake_case_01", "prompt": "..."}]}'
                 )
                 trend_summary = ", ".join(live_trends[:8]) if live_trends else "N/A"
+                iso_materials = pick_isolated_materials(
+                    n_iso, rotation_seed + ev_idx, history.recent_subjects_for("isolated", limit=12)
+                )
+                iso_material_line = (
+                    "ISOLATED MATERIAL ASSIGNMENT (one per isolated prompt, in order, never swap all to terracotta): "
+                    + "; ".join(f"#{i + 1} {m}" for i, m in enumerate(iso_materials)) + ".\n"
+                )
+                design_avoid_parts = []
+                for fmt_name in dict.fromkeys(wanted_formats):
+                    recent_fmt = history.recent_subjects_for(f"design:{fmt_name}", limit=8)
+                    if recent_fmt:
+                        design_avoid_parts.append(f"{fmt_name}: " + "; ".join(recent_fmt))
+                design_avoid_line = (
+                    "DESIGN LOOKS ALREADY MADE (use a clearly different motif, palette and layout; no bokeh, "
+                    "no generic golden particles, no gradient-only backgrounds): " + " | ".join(design_avoid_parts) + "\n"
+                    if design_avoid_parts else
+                    "DESIGN LOOKS: no bokeh, no generic golden particles, no gradient-only backgrounds.\n"
+                )
                 avoid_line = (
                     "DO NOT REPEAT these previously generated subjects:\n" + "; ".join(recent_avoid) + "\n"
                     if recent_avoid else ""
@@ -1765,13 +1796,17 @@ class HighDemandResearcher:
                     f"Global Trend Signals ({', '.join(regions)}): {trend_summary}\n"
                     f"{event_market_brief}"
                     f"{page_one_avoid_line()}\n"
+                    f"{TOP_SELLER_PROMPT_LINE}\n"
+                    f"{top_seller_event_line(ev)}\n"
                     f"{NICHE_DRILL_PROMPT_LINE}\n"
                     f"{review_feedback_line}"
                     f"{vid_rule}\n"
                     f"{avoid_line}"
-                    f"Generate EXACTLY {n_type} 'scene' prompts, {n_type} 'isolated' prompts, "
+                    f"{iso_material_line}"
+                    f"{design_avoid_line}"
+                    f"Generate EXACTLY {n_type} 'scene' prompts, {n_iso} 'isolated' prompts, "
                     f"{n_video} 'video' prompts, and {n_design} 'design' prompts "
-                    f"(design_format in this order, cycling: {', '.join(design_formats_for_count(n_design))}) — "
+                    f"(design_format exactly in this order: {', '.join(wanted_formats)}) — "
                     f"ALL strictly tailored to '{ev_name}', "
                     "each with a distinct angle, object, or motion. "
                     "For the isolated PNGs, make each one visibly DISTINCT: a different physical object, a different dominant palette and "
@@ -1838,11 +1873,19 @@ class HighDemandResearcher:
                             session_entries.append(history.make_entry(subject, ev_name, raw_prompt, "scene", style=scn_style))
 
                         elif a_type == "isolated":
-                            if len(ev_isolated) >= n_type:
+                            if len(ev_isolated) >= n_iso:
                                 continue
-                            if assess_isolation_risk(f"{subject} {raw_prompt}"):
+                            iso_risks = assess_isolation_risk(f"{subject} {raw_prompt}") + assess_reflective_isolated(
+                                f"{subject}, {raw_prompt}"
+                            )
+                            if iso_risks:
+                                log_callback(f"   ⏭️  Skipped edge-risk isolated '{subject}' ({', '.join(iso_risks)})")
                                 continue
                             if history.is_duplicate(subject, ev_name, raw_prompt, "isolated", extra_pool=session_entries):
+                                continue
+                            repeat = history.is_cross_event_repeat(subject, "isolated", extra_pool=session_entries)
+                            if repeat:
+                                log_callback(f"   ⏭️  Skipped repeated isolated '{subject}' ({repeat})")
                                 continue
                             if assess_saturation(subject):
                                 log_callback(f"   ⏭️  Skipped saturated isolated '{subject}' (Adobe 'Similar content' risk)")
@@ -1885,6 +1928,10 @@ class HighDemandResearcher:
                             if sum(1 for x in ev_design if x["design_format"] == fmt) >= wanted_formats.count(fmt):
                                 continue
                             if history.is_duplicate(subject, ev_name, raw_prompt, f"design:{fmt}", extra_pool=session_entries):
+                                continue
+                            repeat = history.is_cross_event_repeat(subject, f"design:{fmt}", extra_pool=session_entries)
+                            if repeat:
+                                log_callback(f"   ⏭️  Skipped repeated {fmt} '{subject}' ({repeat})")
                                 continue
                             entry = _make_design_entry(fmt, subject, raw_prompt)
                             dsg_style = ""
@@ -1995,13 +2042,17 @@ class HighDemandResearcher:
             # 2) Isolated slots (strictly opaque, edge-safe, and non-duplicate first)
             iso_seeds = list(ev.get("isolated_seeds", []))
             for allow_fallback_repeat in (False, True):
-                if len(ev_isolated) >= n_type or not iso_seeds:
+                if len(ev_isolated) >= n_iso or not iso_seeds:
                     break
-                for i_idx in range(n_type * 3):
-                    if len(ev_isolated) >= n_type:
+                for i_idx in range(n_iso * 3):
+                    if len(ev_isolated) >= n_iso:
                         break
                     seed_subj = iso_seeds[i_idx % len(iso_seeds)]
-                    v_code, v_text = ISOLATED_VARIANTS[(i_idx + rotation_seed) % len(ISOLATED_VARIANTS)]
+                    # shift the variant on every pass over the seeds: with 3 seeds and 3 variants the old
+                    # (i_idx + seed) pairing gave each seed one fixed variant, capping an event at 3 isolated
+                    v_code, v_text = ISOLATED_VARIANTS[
+                        (i_idx + i_idx // len(iso_seeds) + rotation_seed) % len(ISOLATED_VARIANTS)
+                    ]
                     raw_p = build_offline_isolated_prompt(seed_subj, v_text)
                     v_key = f"ev:{ev['event_id']}:iso:{i_idx % len(iso_seeds)}:{v_code}"
                     if not allow_fallback_repeat and history.is_duplicate(
@@ -2029,6 +2080,21 @@ class HighDemandResearcher:
 
             # 3) Video slots (Google Flow / Veo)
             vid_seeds = list(ev.get("video_seeds", []))
+            # Top-seller formula video first (static camera, no hands/text), then the event's own seeds.
+            ts_videos = [
+                {
+                    "video_category": tv["video_category"],
+                    "aspect_ratio": tv["aspect_ratio"],
+                    "camera_motion": tv["camera_motion"],
+                    "blend_mode": "Screen / Add" if tv["video_category"] == "vfx_overlay" else "Normal (Background / Hero)",
+                    "subject": tv["subject"],
+                    "core_prompt": tv["prompt"],
+                }
+                for tv in top_seller_video_options(ev)
+            ]
+            if ts_videos:
+                lead = ts_videos.pop(rotation_seed % len(ts_videos))
+                vid_seeds = [lead] + vid_seeds + ts_videos
             for v_idx in range(n_video * 3):
                 if len(ev_video) >= n_video:
                     break
@@ -2073,6 +2139,18 @@ class HighDemandResearcher:
             # 4) Design-resource slots (overlay / texture / banner / decor PNG / icon) from event seeds
             if n_design:
                 d_seeds = design_seeds_for_event(ev)
+                # Top-seller formulas (learned from Adobe "Recent top sellers") lead each format's rotation.
+                ts_prompts: Dict[str, str] = {}
+                merged_seeds: Dict[str, List[str]] = {}
+                ts_opts = top_seller_design_options(ev)
+                for fmt_key in set(d_seeds) | set(ts_opts):
+                    ts_list = ts_opts.get(fmt_key, [])
+                    for ts_subj, ts_prompt in ts_list:
+                        ts_prompts[ts_subj] = ts_prompt
+                    merged_seeds[fmt_key] = [x[0] for x in ts_list] + [
+                        x for x in (d_seeds.get(fmt_key) or []) if x not in ts_prompts
+                    ]
+                d_seeds = merged_seeds
                 for slot_idx, fmt in enumerate(wanted_formats):
                     have = sum(1 for x in ev_design if x["design_format"] == fmt)
                     need = wanted_formats[: slot_idx + 1].count(fmt)
@@ -2087,13 +2165,15 @@ class HighDemandResearcher:
                         subj = options[(o_idx + rotation_seed + have) % len(options)]
                         if any(x["subject"] == subj for x in ev_design):
                             continue
-                        prompt_text = build_design_prompt(fmt, subj, style_index=rotation_seed + slot_idx + o_idx)
+                        prompt_text = ts_prompts.get(subj) or build_design_prompt(
+                            fmt, subj, style_index=rotation_seed + slot_idx + o_idx
+                        )
                         v_key = f"ev:{ev['event_id']}:design:{fmt}:{options.index(subj)}"
                         if fallback is None:
                             fallback = (subj, prompt_text, v_key)
                         if not history.is_duplicate(
                             subj, ev_name, prompt_text, f"design:{fmt}", variant_key=v_key, extra_pool=session_entries
-                        ):
+                        ) and not history.is_cross_event_repeat(subj, f"design:{fmt}", extra_pool=session_entries):
                             picked = (subj, prompt_text, v_key)
                             break
                     choice = picked or fallback

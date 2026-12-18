@@ -30,6 +30,7 @@ from .compliance import GENERIC_FILLER_KEYWORDS, lint_keywords, lint_title, sani
 from .config import PipelineConfig
 from .llm_router import FreeTierLLMRouter
 from .local_metadata import LocalMetadataEngine
+from .metadata_hygiene import clean_filename_hint, content_filename_stem, repair_metadata
 
 
 class VisionQAAuditor:
@@ -131,7 +132,9 @@ class VisionQAAuditor:
         folder_hint = prompt_hint or image_path.parent.name.replace("_result", "").replace("_upscaled", "")
         if folder_hint.lower() in ("raw", "result", "upscaled", "input", "microstock_generator", "microstock-generator", ""):
             folder_hint = ""
-        file_hint = image_path.stem.replace("_", " ").replace("-", " ")
+        # Default tool/camera names (Gemini_Generated_Image_<hash>, IMG_0001) are ignored: metadata must
+        # come from the picture or the Step-1 prompt, never from the file name.
+        file_hint = clean_filename_hint(image_path.stem)
         theme_hint = f"{folder_hint} {file_hint}".strip() if folder_hint and folder_hint.lower() not in file_hint.lower() else (file_hint or folder_hint or "commercial stock")
 
         # If no Vision API key is set, bypass AI QC and fall back to offline metadata
@@ -153,7 +156,7 @@ class VisionQAAuditor:
                 "keywords": keywords,
                 "category_id": cat_id,
                 "category_name": cat_name,
-                "suggested_filename": sanitize_filename(image_path.stem, ext=out_ext, max_len=self.config.max_filename_chars),
+                "suggested_filename": sanitize_filename(content_filename_stem(image_path.stem, title), ext=out_ext, max_len=self.config.max_filename_chars),
                 "provider": "offline_local_metadata",
             }
 
@@ -283,7 +286,7 @@ class VisionQAAuditor:
                 "keywords": keywords,
                 "category_id": cat_id,
                 "category_name": cat_name,
-                "suggested_filename": sanitize_filename(image_path.stem, ext=out_ext, max_len=self.config.max_filename_chars),
+                "suggested_filename": sanitize_filename(content_filename_stem(image_path.stem, title), ext=out_ext, max_len=self.config.max_filename_chars),
                 "provider": f"fallback_local ({provider})",
             }
 
@@ -332,7 +335,14 @@ class VisionQAAuditor:
         cat_id = normalize_category_id(data.get("category_id", 8))
         cat_name = ADOBE_STOCK_CATEGORIES[cat_id]
 
-        raw_slug = str(data.get("filename_slug", "")).strip() or image_path.stem
+        # Generic / file-derived metadata gate ("Generated Image <hash>" never reaches Adobe Stock)
+        clean_title, clean_kw, _, _ = repair_metadata(
+            clean_title, clean_kw, fallback_texts=[folder_hint, file_hint],
+            asset_type=asset_type, max_title_chars=self.config.max_title_chars,
+        )
+        raw_slug = content_filename_stem(
+            image_path.stem, clean_title, str(data.get("filename_slug", "")).strip()
+        )
         suggested_filename = sanitize_filename(raw_slug, ext=out_ext, max_len=self.config.max_filename_chars)
 
         score = float(data.get("score", 0.9))
@@ -379,7 +389,9 @@ class VisionQAAuditor:
         folder_hint = prompt_hint or video_path.parent.name.replace("_result", "").replace("_upscaled", "")
         if folder_hint.lower() in ("raw", "result", "upscaled", "input", "microstock_generator", "microstock-generator", ""):
             folder_hint = ""
-        file_hint = video_path.stem.replace("_", " ").replace("-", " ")
+        # Default tool/camera names (Gemini_Generated_Image_<hash>, IMG_0001) are ignored: metadata must
+        # come from the picture or the Step-1 prompt, never from the file name.
+        file_hint = clean_filename_hint(video_path.stem)
         theme_hint = (
             f"{folder_hint} {file_hint}".strip()
             if folder_hint and folder_hint.lower() not in file_hint.lower()
@@ -404,7 +416,7 @@ class VisionQAAuditor:
                 "category_id": cat_id,
                 "category_name": cat_name,
                 "suggested_filename": sanitize_filename(
-                    video_path.stem, ext=vid_ext, max_len=self.config.max_filename_chars
+                    content_filename_stem(video_path.stem, title), ext=vid_ext, max_len=self.config.max_filename_chars
                 ),
                 "provider": "offline_local_metadata",
             }
@@ -498,7 +510,7 @@ class VisionQAAuditor:
                 "category_id": cat_id,
                 "category_name": cat_name,
                 "suggested_filename": sanitize_filename(
-                    video_path.stem, ext=vid_ext, max_len=self.config.max_filename_chars
+                    content_filename_stem(video_path.stem, title), ext=vid_ext, max_len=self.config.max_filename_chars
                 ),
                 "provider": f"fallback_local ({provider})",
             }
@@ -525,7 +537,13 @@ class VisionQAAuditor:
 
         cat_id = normalize_category_id(data.get("category_id", 8))
         cat_name = ADOBE_STOCK_CATEGORIES[cat_id]
-        raw_slug = str(data.get("filename_slug", "")).strip() or video_path.stem
+        clean_title, clean_kw, _, _ = repair_metadata(
+            clean_title, clean_kw, fallback_texts=[folder_hint, file_hint],
+            asset_type="video", max_title_chars=self.config.max_title_chars,
+        )
+        raw_slug = content_filename_stem(
+            video_path.stem, clean_title, str(data.get("filename_slug", "")).strip()
+        )
         suggested_filename = sanitize_filename(raw_slug, ext=vid_ext, max_len=self.config.max_filename_chars)
 
         score = float(data.get("score", 0.9))

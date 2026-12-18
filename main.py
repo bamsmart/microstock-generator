@@ -354,6 +354,8 @@ def run_research_all_step(
         design_per_event = getattr(config, "research_design_per_event", 5)
     if video_total_count is None:
         video_total_count = getattr(config, "research_video_prompts_total", 2)
+    # An explicit --per-type keeps the old "same count for scene and isolated" behaviour
+    isolated_per_event = None if not weighted_allocation else getattr(config, "research_isolated_per_event", None)
 
     router = FreeTierLLMRouter(
         gemini_model=config.gemini_text_model,
@@ -392,6 +394,7 @@ def run_research_all_step(
         log_callback=run_logger.log,
         design_per_event=design_per_event,
         video_total_count=video_total_count,
+        isolated_per_event=isolated_per_event,
     )
 
     event_names = ", ".join(e["name"] for e in result.get("events", []))
@@ -399,7 +402,7 @@ def run_research_all_step(
         f"Mode            : STEP 1 UNIFIED RESEARCH (4 FILES: GEMINI + FLOW)",
         f"Target Topic    : {niche.strip() if (niche and niche.strip()) else 'Default Global Events Rotation'}",
         f"Global Events   : {result['events_count']} ({event_names})",
-        f"Structure       : {per_type_count} Illustration + {per_type_count} Isolated + {design_per_event} Banner/Bg/Etc per event + {video_total_count} Best Video = {result['count']} prompts",
+        f"Structure       : {per_type_count} Illustration + {isolated_per_event or per_type_count} Isolated + {design_per_event} Banner/Bg/Etc per event + {video_total_count} Best Video = {result['count']} prompts",
         f"Buyer Window    : {result['target_window']}",
         f"Trend Regions   : {', '.join(result.get('trend_regions', []))}",
         f"Provider Used   : {result['provider']}",

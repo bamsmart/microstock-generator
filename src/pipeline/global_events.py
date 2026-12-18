@@ -98,11 +98,18 @@ def find_event_for_folder(folder_name: str) -> Optional[Dict[str, Any]]:
 
 
 def daily_trend_regions(today: Optional[date] = None, n: int = 2) -> List[str]:
-    """Deterministically pick `n` distinct global Google Trends regions for the given day."""
+    """
+    Pick `n` distinct Google Trends regions for the given day. US (the target market) is always
+    included first; the other slots rotate daily through the rest of GLOBAL_TREND_REGIONS.
+    """
     ref = today or date.today()
     count = max(1, min(n, len(GLOBAL_TREND_REGIONS)))
-    start = (ref.toordinal() * count) % len(GLOBAL_TREND_REGIONS)
-    return [GLOBAL_TREND_REGIONS[(start + i) % len(GLOBAL_TREND_REGIONS)] for i in range(count)]
+    others = [r for r in GLOBAL_TREND_REGIONS if r != "US"]
+    out = ["US"]
+    start = ref.toordinal() % len(others)
+    for i in range(count - 1):
+        out.append(others[(start + i) % len(others)])
+    return out
 
 
 def _vid(

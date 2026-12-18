@@ -141,10 +141,11 @@ research:
   horizon_min_days: 90               # 3 months ahead buyer-demand window start
   horizon_max_days: 120              # 4 months ahead buyer-demand window end
   history_retention_days: 120        # Rolling anti-repeat memory for daily generation
-  events_per_day: 2                  # 2 distinct Global Events/day x (2 Scene + 2 Isolated + 2 Design) + 2 best Flow Video prompts/run
-  prompts_per_type_per_event: 2      # 2 Scene + 2 Isolated per Global Event
+  events_per_day: 2                  # 2 distinct Global Events/day x (2 Scene + 3 Isolated + 3 Design) + 2 best Flow Video prompts/run
+  prompts_per_type_per_event: 2      # 2 Scene per Global Event
+  isolated_per_event: 3              # 3 Isolated PNG per Global Event (spare for rejects)
   video_prompts_total: 2             # Total best Flow Video prompts per run (2 best only)
-  design_assets_per_event: 2         # 2 rotating Design Assets per Global Event (0 = off)
+  design_assets_per_event: 3         # 3 Design Assets per Global Event: banner_bg always + 2 rotating formats (0 = off)
   event_cooldown_days: 45            # Days before a Global Event can rotate back in
   event_horizon_min_days: 45         # Forward window start for Global Event rotation
   event_horizon_max_days: 150        # Forward window end for Global Event rotation

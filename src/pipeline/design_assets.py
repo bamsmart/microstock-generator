@@ -554,14 +554,37 @@ EVENT_DESIGN_SEEDS: Dict[str, Dict[str, List[str]]] = {
 
 
 def generic_design_seeds(theme: str) -> Dict[str, List[str]]:
-    """Fallback seeds for custom niches not present in EVENT_DESIGN_SEEDS."""
+    """Fallback seeds for custom niches not present in EVENT_DESIGN_SEEDS (several per format so days differ)."""
     t = (theme or "seasonal").strip()
     return {
-        "overlay": [f"soft glowing golden light particles and bokeh themed for {t}"],
-        "texture": [f"fine natural paper texture in colors inspired by {t}"],
-        "banner_bg": [f"rich gradient background themed for {t} with decorative elements along the right edge, empty left half"],
-        "decor_png": [f"corner border of colorful decorative elements themed for {t}"],
-        "vector_icon": [f"a simple symbol representing {t}"],
+        "overlay": [
+            f"tiny drifting dust motes and fine light specks in colors inspired by {t}",
+            f"gentle falling flat paper confetti shapes in colors inspired by {t}",
+            f"thin soft light leak streaks and faint lens light rays in colors inspired by {t}",
+            f"small rising warm ember sparks in colors inspired by {t}",
+        ],
+        "texture": [
+            f"fine natural paper texture in colors inspired by {t}",
+            f"woven linen fabric texture in colors inspired by {t}",
+            f"hand-made matte plaster wall texture in colors inspired by {t}",
+            f"crumpled kraft wrapping paper texture in colors inspired by {t}",
+        ],
+        "banner_bg": [
+            f"solid color background themed for {t} with a few simple decorative objects along the right edge, empty left half",
+            f"flat lay of objects themed for {t} tucked into the bottom-left corner on a matte colored paper surface, empty upper right",
+            f"rich textured backdrop themed for {t} with a decorative border along the top edge only, empty lower two thirds",
+            f"minimal two-tone split background themed for {t} with one simple accent object on the left third, empty right two thirds",
+        ],
+        "decor_png": [
+            f"corner border of colorful decorative elements themed for {t}",
+            f"horizontal garland of simple decorative elements themed for {t}",
+            f"round wreath cluster of decorative elements themed for {t}",
+        ],
+        "vector_icon": [
+            f"a simple symbol representing {t}",
+            f"a simple object icon associated with {t}",
+            f"a simple badge shape with a motif representing {t}",
+        ],
     }
 
 
@@ -573,8 +596,15 @@ def design_seeds_for_event(event: Dict[str, Any]) -> Dict[str, List[str]]:
 
 
 def design_formats_for_count(count: int, rotation_seed: int = 0) -> List[str]:
-    """Return `count` formats, cycling through every format before repeating."""
+    """
+    Return `count` formats for one event. `banner_bg` always leads (the Flow banner sheet must
+    contain banners); the remaining slots rotate daily through the other formats via `rotation_seed`,
+    so the same pair (e.g. overlay + texture) no longer comes back every day.
+    """
     if count <= 0:
         return []
-    order = DESIGN_FORMAT_ORDER
+    others = [f for f in DESIGN_FORMAT_ORDER if f != "banner_bg"]
+    start = rotation_seed % len(others)
+    rotated = others[start:] + others[:start]
+    order = ["banner_bg"] + rotated
     return [order[i % len(order)] for i in range(count)]

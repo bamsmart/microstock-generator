@@ -271,8 +271,8 @@ def test_video_watermark_requires_static_multi_frame_hit(tmp_path):
 
 def test_daily_prompt_volume_aligned_with_upload_velocity():
     cfg = load_config(PROJECT_ROOT / "config.yaml")
-    per_event = cfg.research_prompts_per_type * 3 + cfg.research_design_per_event
-    total_per_day = cfg.research_events_per_day * per_event
+    per_event = cfg.research_prompts_per_type + cfg.research_isolated_per_event + cfg.research_design_per_event
+    total_per_day = cfg.research_events_per_day * per_event + cfg.research_video_prompts_total
     assert 8 <= total_per_day <= 20
 
 

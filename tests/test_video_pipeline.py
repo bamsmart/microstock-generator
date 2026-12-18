@@ -492,13 +492,18 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
 
     expected_events = cfg.research_events_per_day
     expected_per_type = cfg.research_prompts_per_type
+    expected_isolated = cfg.research_isolated_per_event
     expected_design = cfg.research_design_per_event
     expected_video_total = cfg.research_video_prompts_total
     assert res["events_count"] == expected_events
-    assert res["count"] == expected_events * (expected_per_type * 2 + expected_design) + expected_video_total
+    # Daily runs use weighted allocation (strongest event gets more), so check totals, not per-event counts
+    assert res["count"] == expected_events * (expected_per_type + expected_isolated + expected_design) + expected_video_total
     assert sum(len(ev["scene"]) for ev in res["events"]) == expected_events * expected_per_type
-    assert sum(len(ev["isolated"]) for ev in res["events"]) == expected_events * expected_per_type
+    assert sum(len(ev["isolated"]) for ev in res["events"]) == expected_events * expected_isolated
+    assert sum(len(ev["design"]) for ev in res["events"]) == expected_events * expected_design
     assert sum(len(ev["video"]) for ev in res["events"]) == expected_video_total
+    # The banner sheet always holds banners now (it used to be overlay + texture every day)
+    assert all(any(d["design_format"] == "banner_bg" for d in ev["design"]) for ev in res["events"] if ev["design"])
     assert res["scene_txt_path"].exists()
     assert res["isolated_txt_path"].exists()
     assert res["video_txt_path"].exists()
@@ -508,8 +513,7 @@ def test_one_click_launchers_and_research_all_unified(tmp_path):
     assert len(list(cfg.prompts_dir.glob("*.txt"))) == 4
     assert len(list(cfg.prompts_dir.glob("prompts_*.json"))) == 1
     for ev in res["events"]:
-        assert len(ev["scene"]) == expected_per_type
-        assert len(ev["isolated"]) == expected_per_type
+        assert ev["scene"] and ev["isolated"]
         assert all(p["suggested_filename"].endswith(".jpg") for p in ev["scene"])
         assert all(p["suggested_filename"].endswith(".png") for p in ev["isolated"])
         assert all(p["suggested_filename"].endswith(".mov") for p in ev["video"])
@@ -648,7 +652,9 @@ def test_design_assets_prompt_pack_and_fx_routing(tmp_path):
     # Backlog mode: Christmas is already in season on Dec 4 -> targets next year
     assert "2027" in ev["name"]
     formats = [d["design_format"] for d in ev["design"]]
-    assert formats == ["overlay", "texture", "banner_bg", "decor_png", "vector_icon"]
+    # banner_bg always leads; the other four rotate daily, so 5 slots still cover every format once
+    assert formats[0] == "banner_bg"
+    assert sorted(formats) == sorted(["overlay", "texture", "banner_bg", "decor_png", "vector_icon"])
     by_fmt = {d["design_format"]: d for d in ev["design"]}
     assert by_fmt["overlay"]["folder_slug"].endswith("_fx")
     assert by_fmt["texture"]["folder_slug"].endswith("_fx")
