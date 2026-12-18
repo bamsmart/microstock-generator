@@ -44,6 +44,12 @@ from .adobe_stock_rules import (
     pick_styles,
 )
 from .prompt_history import PromptHistory
+from .top_seller_formulas import (
+    TOP_SELLER_PROMPT_LINE,
+    top_seller_design_options,
+    top_seller_event_line,
+    top_seller_video_options,
+)
 from .outcomes import feedback_prompt_line, load_feedback_for_dirs
 from .sales import DemandModel, split_evenly_weighted
 from .semantic_audit import SemanticAuditor
@@ -519,6 +525,7 @@ class HighDemandResearcher:
                 "no floor reflection, clean noise-free surfaces, no grain, no floating particles, no props, no text, no logos, no watermarks'.\n"
                 f"7. {DEMAND_PROMPT_LINE}\n"
                 f"8. {NICHE_DRILL_PROMPT_LINE}\n"
+                f"9. {TOP_SELLER_PROMPT_LINE}\n"
                 f"{review_feedback_line}"
                 "Respond ONLY in valid JSON with key 'prompts' containing a list of objects:\n"
                 '{"prompts": [{"asset_type": "scene"|"isolated", "aspect_ratio": "3:2"|"1:1", '
@@ -1274,6 +1281,7 @@ class HighDemandResearcher:
                 f"Upcoming high-demand seasonal themes: {seasonal_summary}\n"
                 f"Today's rotating video verticals: {', '.join(rotating_niches)}\n"
                 f"{page_one_avoid_line(kinds=('video',))}\n"
+                f"{TOP_SELLER_PROMPT_LINE}\n"
                 f"Current public trend signals: {trend_summary}\n"
                 f"{video_market_brief}"
                 f"{niche_line}"
@@ -1765,6 +1773,8 @@ class HighDemandResearcher:
                     f"Global Trend Signals ({', '.join(regions)}): {trend_summary}\n"
                     f"{event_market_brief}"
                     f"{page_one_avoid_line()}\n"
+                    f"{TOP_SELLER_PROMPT_LINE}\n"
+                    f"{top_seller_event_line(ev)}\n"
                     f"{NICHE_DRILL_PROMPT_LINE}\n"
                     f"{review_feedback_line}"
                     f"{vid_rule}\n"
@@ -2029,6 +2039,21 @@ class HighDemandResearcher:
 
             # 3) Video slots (Google Flow / Veo)
             vid_seeds = list(ev.get("video_seeds", []))
+            # Top-seller formula video first (static camera, no hands/text), then the event's own seeds.
+            ts_videos = [
+                {
+                    "video_category": tv["video_category"],
+                    "aspect_ratio": tv["aspect_ratio"],
+                    "camera_motion": tv["camera_motion"],
+                    "blend_mode": "Screen / Add" if tv["video_category"] == "vfx_overlay" else "Normal (Background / Hero)",
+                    "subject": tv["subject"],
+                    "core_prompt": tv["prompt"],
+                }
+                for tv in top_seller_video_options(ev)
+            ]
+            if ts_videos:
+                lead = ts_videos.pop(rotation_seed % len(ts_videos))
+                vid_seeds = [lead] + vid_seeds + ts_videos
             for v_idx in range(n_video * 3):
                 if len(ev_video) >= n_video:
                     break
@@ -2073,6 +2098,18 @@ class HighDemandResearcher:
             # 4) Design-resource slots (overlay / texture / banner / decor PNG / icon) from event seeds
             if n_design:
                 d_seeds = design_seeds_for_event(ev)
+                # Top-seller formulas (learned from Adobe "Recent top sellers") lead each format's rotation.
+                ts_prompts: Dict[str, str] = {}
+                merged_seeds: Dict[str, List[str]] = {}
+                ts_opts = top_seller_design_options(ev)
+                for fmt_key in set(d_seeds) | set(ts_opts):
+                    ts_list = ts_opts.get(fmt_key, [])
+                    for ts_subj, ts_prompt in ts_list:
+                        ts_prompts[ts_subj] = ts_prompt
+                    merged_seeds[fmt_key] = [x[0] for x in ts_list] + [
+                        x for x in (d_seeds.get(fmt_key) or []) if x not in ts_prompts
+                    ]
+                d_seeds = merged_seeds
                 for slot_idx, fmt in enumerate(wanted_formats):
                     have = sum(1 for x in ev_design if x["design_format"] == fmt)
                     need = wanted_formats[: slot_idx + 1].count(fmt)
@@ -2087,7 +2124,9 @@ class HighDemandResearcher:
                         subj = options[(o_idx + rotation_seed + have) % len(options)]
                         if any(x["subject"] == subj for x in ev_design):
                             continue
-                        prompt_text = build_design_prompt(fmt, subj, style_index=rotation_seed + slot_idx + o_idx)
+                        prompt_text = ts_prompts.get(subj) or build_design_prompt(
+                            fmt, subj, style_index=rotation_seed + slot_idx + o_idx
+                        )
                         v_key = f"ev:{ev['event_id']}:design:{fmt}:{options.index(subj)}"
                         if fallback is None:
                             fallback = (subj, prompt_text, v_key)

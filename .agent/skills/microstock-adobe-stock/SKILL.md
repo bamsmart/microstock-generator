@@ -237,3 +237,29 @@ After Step 1 writes the 4 prompt files, `src/pipeline/stock_director.py` refines
 3. **If a 1K source must be upscaled**: use only `high-fidelity-4x` (most faithful in a 4-model comparison; ultramix/standard/remacri invent crosshatch & waxy texture), no pre-sharpen, then Lanczos-downsample to **~9 MP** so leftover artifacts disappear at 100% zoom while staying > 4 MP after tight crop.
 4. **Before saving any generation**: inspect at 100–200% zoom; regenerate if textures look smeared, waxy, plastic, noisy, or highlights are blown.
 
+
+## 13. Top-Seller Formulas (v3.6 — learned from Adobe Stock "Recent top sellers")
+
+**Source:** Adobe Stock Contributor portal → *Recent top sellers*, week Dec 7–13 2026 (Photos tab). Code: `src/pipeline/top_seller_formulas.py`.
+
+**Ultimate formula:** ONE instantly readable concept + ONE bold/solid color field + LOTS of empty copy space (or a seamless tileable layout) + template utility (buyer drops in their own product/headline) + no people + no text.
+
+| # | Formula | Observed best seller | Our format |
+|---|---|---|---|
+| 1 | `presenting_glove` | Santa sleeve, white glove palm-up, solid red, big copy space | `banner_bg` (image only, never video) |
+| 2 | `corner_accent` | Sparkler in one corner on dark wood, ~85% empty | `banner_bg` + static video loop |
+| 3 | `playful_pattern` | Pool floats pattern on turquoise water (250k+ downloads) | `texture` + static overhead video |
+| 4 | `watercolor_wash` | Beige/gold watercolor texture (100k+) | `texture` + pigment-bloom video |
+| 5 | `stripe_pattern` | Seamless black/green/orange geometric stripes | `texture` (trace to vector) |
+| 6 | `solid_color` | Plain solid pink background | `texture` + light-sweep video |
+| 7 | `mosaic_banner` | Flat geometric mosaic band of holiday icons under dark sky | `banner_bg` (NO baked-in greeting text) |
+| 8 | `geometric_shapes` | Abstract flat polygons on white | `vector_icon` (trace to vector) |
+
+**Rules**
+- **Event-agnostic, no hardcoded event list.** Every fill is derived from the selected event's own data by `adaptation_for(event)`: palette = colors named in the event name/seeds (`event_palette`), objects = the event's isolated seeds, mosaic motifs = its vector-icon seeds, overlay = its overlay seed. Events with no colors (custom `--niche`, demand niches) get a stable hash-picked palette, and generic templated seeds fall back to "iconic objects that symbolize <topic>". So it works for all catalog events, every demand niche and any custom topic.
+- Objects that break Veo QA or carry hand/text risk (charts, calendars, clocks, screens, hands) are filtered out before they reach a formula. Shapes on white never use white/cream/pastel colors.
+- Never copy the observed Christmas/New Year look (Similar content risk).
+- Offline mode: top-seller seeds lead the banner_bg / texture / vector_icon rotation (`overlay` and `decor_png` keep event seeds); the first event video is a top-seller static-camera loop. LLM mode: `TOP_SELLER_PROMPT_LINE` + `top_seller_event_line(event)` are injected into Step 1 prompts.
+- Production volume, 49-keyword cap and default config are unchanged: formulas only fill existing slots.
+- `presenting_glove`: check the glove at 100% zoom (exactly 5 glove fingers, no fused seams). Never use gloves/hands in video.
+- Mosaic/banner: OCR gate must find zero text; the buyer adds the greeting.
